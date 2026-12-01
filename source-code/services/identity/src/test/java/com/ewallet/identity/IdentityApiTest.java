@@ -8,6 +8,7 @@ import com.ewallet.identity.infrastructure.InMemoryMessageSender;
 import com.ewallet.identity.infrastructure.InMemoryMessageSender.Message;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.jwk.ECKey;
@@ -37,9 +38,13 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -65,8 +70,10 @@ import org.testcontainers.utility.DockerImageName;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "ewallet.outbox.poll-interval=PT0.1S",
         "spring.kafka.consumer.auto-offset-reset=earliest",
+        "logging.level.com.ewallet=DEBUG", // TC-ACC-092 quét log ở mức DEBUG
 })
 @Testcontainers
+@AutoConfigureObservability(tracing = false) // SpringBootTest tắt registry Prometheus mặc định; TC-ACC-052 cần đọc metric
 class IdentityApiTest {
 
     static final String PASSWORD = "matkhau-dai-va-kho-doan";
@@ -169,9 +176,9 @@ class IdentityApiTest {
                 .isEqualTo("ACTIVE:0:1:Nguyễn Văn A");
         assertThat(jdbc.sql("select password_hash from identity.credential where customer_id = ?").param(customerId)
                 .query(String.class).single()).startsWith("$argon2id$").doesNotContain(PASSWORD);
-        assertThat(jdbc.sql("select purpose || ':' || terms_version || ':' || granted || ':' || host(ip) "
+        assertThat(jdbc.sql("select purpose || ':' || terms_version || ':' || granted || ':' || host(ip) || ':' || user_agent "
                 + "from identity.consent where customer_id = ?").param(customerId).query(String.class).single())
-                .isEqualTo("TERMS:" + TERMS + ":true:" + ip);
+                .isEqualTo("TERMS:" + TERMS + ":true:" + ip + ":IdentityApiTest");
         assertThat(count("select count(*) from identity.device where customer_id = ? and trusted_at is not null "
                 + "and octet_length(fingerprint_hash) = 32", customerId)).isEqualTo(1);
 
@@ -305,7 +312,7 @@ class IdentityApiTest {
     }
 
     @Test
-    @DisplayName("TC-ACC-032: challenge không dùng được cho mục đích khác")
+    @DisplayName("TC-ACC-032: challenge không dùng được cho mục đích hoặc đối tượng khác")
     void challengeIsBoundToItsPurpose() {
         String phone = newPhone();
         JsonNode registerChallenge = post("/api/v1/auth/register", Map.of("phone", phone)).getBody();
@@ -323,6 +330,13 @@ class IdentityApiTest {
         JsonNode resetChallenge = post("/api/v1/auth/password/forgot", Map.of("phone", phone)).getBody();
         assertProblem(post("/api/v1/auth/login/verify", Map.of("challengeId", resetChallenge.get("challengeId").asText(),
                 "otp", otpsTo(phone).get(0), "deviceFingerprint", "dev-1")), 422, "CHALLENGE_INVALID");
+
+        // (c) LOGIN_NEW_DEVICE của khách A dùng ở hoàn tất đăng ký
+        clock.advance(Duration.ofSeconds(31));
+        ResponseEntity<JsonNode> challenged = login(phone, PASSWORD, "dev-2");
+        assertProblem(challenged, 422, "CHALLENGE_REQUIRED");
+        Map<String, Object> asRegistration = registration(challenged.getBody().get("params"), otpsTo(phone).get(0), "dev-2");
+        assertProblem(post("/api/v1/auth/register/verify", asRegistration), 422, "CHALLENGE_INVALID");
     }
 
     @Test
@@ -377,6 +391,17 @@ class IdentityApiTest {
         }
         assertProblem(post("/api/v1/auth/register", Map.of("phone", phone)), 429, "RATE_LIMITED");
         assertThat(otpsTo(phone)).hasSize(5);
+
+        // SĐT đã đăng ký bị chặn y như vậy: lần gửi đăng ký là lần 1, thêm 4 lần nữa, lần thứ 6 bị chặn
+        String taken = newPhone();
+        register(taken, "dev-1");
+        for (int i = 2; i <= 5; i++) {
+            clock.advance(Duration.ofSeconds(30));
+            assertThat(post("/api/v1/auth/register", Map.of("phone", taken)).getStatusCode().value()).as("lần %d", i)
+                    .isEqualTo(201);
+        }
+        clock.advance(Duration.ofSeconds(30));
+        assertProblem(post("/api/v1/auth/register", Map.of("phone", taken)), 429, "RATE_LIMITED");
     }
 
     @Test
@@ -434,6 +459,9 @@ class IdentityApiTest {
         assertThat(locked.getHeaders().getFirst("Retry-After")).isEqualTo("900");
         assertProblem(login(phone, "sai-mat-khau-roi", "dev-1"), 403, "ACCOUNT_TEMP_LOCKED");
         assertThat(count("select failed_count from identity.credential where customer_id = ?", id)).isEqualTo(5);
+        // TC-ACC-048 b: đang khoá tạm + thiết bị mới + mật khẩu đúng → ACCOUNT_TEMP_LOCKED, không OTP
+        assertProblem(login(phone, PASSWORD, "dev-moi"), 403, "ACCOUNT_TEMP_LOCKED");
+        assertThat(otpsTo(phone)).hasSize(1);
 
         clock.advance(Duration.ofMinutes(15));
         assertThat(login(phone, PASSWORD, "dev-1").getStatusCode().value()).isEqualTo(200);
@@ -456,10 +484,13 @@ class IdentityApiTest {
         assertProblem(refresh(session.get("refreshToken").asText()), 401, "UNAUTHENTICATED");
 
         setStatus(phone, "ACTIVE");
-        assertThat(login(phone, PASSWORD, "dev-1").getStatusCode().value()).isEqualTo(200);
+        ResponseEntity<JsonNode> unlocked = login(phone, PASSWORD, "dev-1");
+        assertThat(unlocked.getStatusCode().value()).isEqualTo(200);
         assertProblem(refresh(session.get("refreshToken").asText()), 401, "UNAUTHENTICATED");
 
         setStatus(phone, "CLOSED");
+        // TC-ACC-055 nhánh CLOSED: không làm mới được phiên
+        assertProblem(refresh(unlocked.getBody().get("refreshToken").asText()), 401, "UNAUTHENTICATED");
         ResponseEntity<JsonNode> closed = login(phone, PASSWORD, "dev-1");
         ResponseEntity<JsonNode> unknown = login(newPhone(), PASSWORD, "dev-1");
         assertProblem(closed, 401, "INVALID_CREDENTIALS");
@@ -474,6 +505,8 @@ class IdentityApiTest {
 
         assertProblem(login(phone, "sai-mat-khau-roi", "dev-2"), 401, "INVALID_CREDENTIALS");
         assertThat(otpsTo(phone)).hasSize(1);
+        assertThat(count("select failed_count from identity.credential where customer_id = ?", customerId(phone)))
+                .isEqualTo(1);
 
         ResponseEntity<JsonNode> challenged = login(phone, PASSWORD, "dev-2");
         assertProblem(challenged, 422, "CHALLENGE_REQUIRED");
@@ -501,10 +534,15 @@ class IdentityApiTest {
     @DisplayName("TC-ACC-080: yêu cầu đăng nhập thứ 21 từ một IP trong một phút bị chặn")
     void loginIsRateLimitedPerIp() {
         String phone = newPhone();
+        String registered = newPhone();
+        register(registered, "dev-1");
         for (int i = 1; i <= 20; i++) assertProblem(login(phone, "x", "dev-1"), 401, "INVALID_CREDENTIALS");
-        ResponseEntity<JsonNode> limited = login(phone, "x", "dev-1");
+        ResponseEntity<JsonNode> limited = login(registered, "x", "dev-1");
         assertProblem(limited, 429, "RATE_LIMITED");
         assertThat(Long.parseLong(limited.getHeaders().getFirst("Retry-After"))).isBetween(1L, 60L);
+        // yêu cầu bị chặn không chạm tới bộ đếm sai của tài khoản
+        assertThat(count("select failed_count from identity.credential where customer_id = ?", customerId(registered)))
+                .isZero();
     }
 
     // ================= Phiên =================
@@ -544,11 +582,15 @@ class IdentityApiTest {
         String phone = newPhone();
         String first = register(phone, "dev-1").get("refreshToken").asText();
         clock.advance(Duration.ofMinutes(5));
+        double reuseBefore = metric("identity_refresh_reuse");
 
         ResponseEntity<JsonNode> rotated = refresh(first);
         assertThat(rotated.getStatusCode().value()).isEqualTo(200);
         String second = rotated.getBody().get("refreshToken").asText();
         assertThat(second).isNotEqualTo(first);
+        // R1 được đánh dấu đã dùng (ST-13)
+        assertThat(count("select count(*) from identity.refresh_token where customer_id = ? and used_at is not null",
+                customerId(phone))).isEqualTo(1);
         assertThat(get("/api/v1/me/devices", rotated.getBody().get("accessToken").asText()).getStatusCode().value())
                 .isEqualTo(200);
 
@@ -556,6 +598,8 @@ class IdentityApiTest {
         assertProblem(refresh(second), 401, "UNAUTHENTICATED");
         assertThat(count("select count(*) from outbox where topic = 'audit.records' and event_key = ? "
                 + "and payload->>'action' = 'REFRESH_TOKEN_REUSED'", customerId(phone).toString())).isEqualTo(1);
+        // EV-09 / TC-ACC-052: bộ đếm identity.refresh.reuse tăng đúng 1
+        assertThat(metric("identity_refresh_reuse") - reuseBefore).isEqualTo(1.0);
         assertProblem(refresh("rt_khong-ton-tai"), 401, "UNAUTHENTICATED");
     }
 
@@ -563,9 +607,12 @@ class IdentityApiTest {
     @DisplayName("TC-ACC-012: hai lần làm mới đồng thời bằng cùng token: đúng một lần thắng")
     void concurrentRefreshHasOneWinner() throws Exception {
         String token = register(newPhone(), "dev-1").get("refreshToken").asText();
-        List<Integer> statuses = inParallel(() -> refresh(token).getStatusCode().value(),
-                () -> refresh(token).getStatusCode().value());
-        assertThat(statuses).containsExactlyInAnyOrder(200, 401);
+        List<ResponseEntity<JsonNode>> responses = inParallel(() -> refresh(token), () -> refresh(token));
+        assertThat(responses.stream().map(r -> r.getStatusCode().value()).toList()).containsExactlyInAnyOrder(200, 401);
+        // reuse_grace = 0: lần thua là dùng lại nên cả family bị thu hồi, token mới của lần thắng cũng hết dùng được
+        ResponseEntity<JsonNode> winner = responses.stream().filter(r -> r.getStatusCode().value() == 200).findFirst()
+                .orElseThrow();
+        assertProblem(refresh(winner.getBody().get("refreshToken").asText()), 401, "UNAUTHENTICATED");
     }
 
     @Test
@@ -634,15 +681,16 @@ class IdentityApiTest {
         String newPassword = "mat-khau-moi-dai-hon";
         assertThat(post("/api/v1/auth/password/reset", Map.of("challengeId", id, "otp", otp, "newPassword", newPassword))
                 .getStatusCode().value()).isEqualTo(204);
+        // BR-08: gỡ khoá tạm ngay khi đặt lại (kiểm trước mọi lần đăng nhập, vì đăng nhập cũng đổi bộ đếm)
+        assertThat(jdbc.sql("select failed_count || ':' || coalesce(locked_until::text, 'null') "
+                + "from identity.credential where customer_id = ?").param(customerId(phone)).query(String.class).single())
+                .isEqualTo("0:null");
 
         assertProblem(login(phone, PASSWORD, "dev-1"), 401, "INVALID_CREDENTIALS");
         assertProblem(refresh(first.get("refreshToken").asText()), 401, "UNAUTHENTICATED");
         assertProblem(refresh(second.get("refreshToken").asText()), 401, "UNAUTHENTICATED");
         assertThat(noticesTo(phone, "PASSWORD_CHANGED")).hasSize(1);
         assertThat(login(phone, newPassword, "dev-1").getStatusCode().value()).isEqualTo(200);
-        assertThat(jdbc.sql("select failed_count || ':' || coalesce(locked_until::text, 'null') "
-                + "from identity.credential where customer_id = ?").param(customerId(phone)).query(String.class).single())
-                .isEqualTo("0:null");
 
         // tài khoản LOCKED không nhận OTP nhưng phản hồi giống hệt
         setStatus(phone, "LOCKED");
@@ -650,6 +698,7 @@ class IdentityApiTest {
         int before = otpsTo(phone).size();
         ResponseEntity<JsonNode> forLocked = post("/api/v1/auth/password/forgot", Map.of("phone", phone));
         assertThat(forLocked.getStatusCode().value()).isEqualTo(201);
+        assertThat(fieldNames(forLocked.getBody())).isEqualTo(fieldNames(forKnown.getBody()));
         assertThat(otpsTo(phone)).hasSize(before);
     }
 
@@ -738,6 +787,8 @@ class IdentityApiTest {
                 "otpChallengeId", otpId, "otp", "123456"), token), 409, "PHONE_ALREADY_REGISTERED");
         assertThat(jdbc.sql("select phone from identity.customer where id = ?").param(customerId).query(String.class)
                 .single()).isEqualTo(e164(phone));
+        assertThat(count("select count(*) from outbox where event_type = 'CustomerUpdated' and event_key = ?",
+                customerId.toString())).isZero();
 
         // TC-065: thành công
         assertThat(post("/api/v1/me/phone", Map.of("newPhone", newPhone, "faceChallengeId", faceId,
@@ -778,9 +829,12 @@ class IdentityApiTest {
         // thiết bị của người khác và id không tồn tại: 404, không đổi gì
         assertProblem(delete("/api/v1/me/devices/" + otherDeviceId, strangerToken), 404, "NOT_FOUND");
         assertProblem(delete("/api/v1/me/devices/" + UUID.randomUUID(), token), 404, "NOT_FOUND");
-        assertThat(refresh(other.get("refreshToken").asText()).getStatusCode().value()).isEqualTo(200);
+        ResponseEntity<JsonNode> otherRefreshed = refresh(other.get("refreshToken").asText());
+        assertThat(otherRefreshed.getStatusCode().value()).isEqualTo(200);
 
         assertThat(delete("/api/v1/me/devices/" + otherDeviceId, token).getStatusCode().value()).isEqualTo(204);
+        // token mới nhất (chưa dùng) của D2 cũng bị thu hồi
+        assertProblem(refresh(otherRefreshed.getBody().get("refreshToken").asText()), 401, "UNAUTHENTICATED");
         assertThat(delete("/api/v1/me/devices/" + otherDeviceId, token).getStatusCode().value()).isEqualTo(204);
         assertThat(get("/api/v1/me/devices", token).getBody().get("items")).hasSize(1);
         clock.advance(Duration.ofSeconds(31));
@@ -849,7 +903,172 @@ class IdentityApiTest {
                 Map.of("otp", otpsTo(phone).get(0), "consumerRef", "K4", "payload", payload)), 422, "CHALLENGE_INVALID");
     }
 
+    // ================= Audit, rò rỉ dữ liệu =================
+
+    @Test
+    @DisplayName("TC-ACC-081: mỗi thao tác bảo mật sinh đúng một AuditRecorded có actor, action, ip, traceId; không chứa bí mật")
+    void securityOperationsAreAudited() {
+        String phone = newPhone();
+        String newPhone = newPhone();
+        String newPassword = "mat-khau-moi-dai-hon";
+        String changedPassword = "mat-khau-doi-lan-hai";
+        newAudits(); // bỏ qua audit của test trước
+        List<JsonNode> all = new ArrayList<>();
+
+        register(phone, "dev-1");
+        all.addAll(expectOneAudit("đăng ký"));
+        assertThat(login(phone, PASSWORD, "dev-1").getStatusCode().value()).isEqualTo(200);
+        all.addAll(expectOneAudit("đăng nhập thành công"));
+        for (int i = 1; i <= 4; i++) {
+            assertProblem(login(phone, "sai-mat-khau-roi", "dev-1"), 401, "INVALID_CREDENTIALS");
+            all.addAll(expectOneAudit("đăng nhập sai lần " + i));
+        }
+        Set<String> actionsBefore = actions(all);
+        assertProblem(login(phone, "sai-mat-khau-roi", "dev-1"), 401, "INVALID_CREDENTIALS");
+        List<JsonNode> lockAudits = newAudits();
+        // Lần sai thứ 5 vừa là "đăng nhập sai" vừa là "khoá tạm"; TC không nói gộp hay tách (TQ1), nên chấp nhận
+        // 1 hoặc 2 event, miễn khoá tạm có action riêng
+        assertThat(lockAudits).as("khoá tạm").hasSizeBetween(1, 2);
+        assertThat(actions(lockAudits)).as("khoá tạm có action riêng").anyMatch(a -> !actionsBefore.contains(a));
+        all.addAll(lockAudits);
+
+        clock.advance(Duration.ofSeconds(31));
+        JsonNode forgot = post("/api/v1/auth/password/forgot", Map.of("phone", phone)).getBody();
+        all.addAll(newAudits()); // yêu cầu OTP không thuộc danh sách của EV-08
+        assertThat(post("/api/v1/auth/password/reset", Map.of("challengeId", forgot.get("challengeId").asText(),
+                "otp", otpsTo(phone).get(0), "newPassword", newPassword)).getStatusCode().value()).isEqualTo(204);
+        all.addAll(expectOneAudit("đặt lại mật khẩu"));
+
+        ResponseEntity<JsonNode> session = login(phone, newPassword, "dev-1");
+        assertThat(session.getStatusCode().value()).isEqualTo(200);
+        all.addAll(newAudits());
+        String token = session.getBody().get("accessToken").asText();
+        assertThat(post("/api/v1/me/password", Map.of("currentPassword", newPassword, "newPassword", changedPassword), token)
+                .getStatusCode().value()).isEqualTo(204);
+        all.addAll(expectOneAudit("đổi mật khẩu"));
+
+        clock.advance(Duration.ofSeconds(31));
+        ResponseEntity<JsonNode> challenged = login(phone, changedPassword, "dev-2");
+        assertProblem(challenged, 422, "CHALLENGE_REQUIRED");
+        assertThat(post("/api/v1/auth/login/verify", Map.of("challengeId",
+                challenged.getBody().get("params").get("challengeId").asText(), "otp", otpsTo(phone).get(0),
+                "deviceFingerprint", "dev-2")).getStatusCode().value()).isEqualTo(200);
+        all.addAll(newAudits());
+        String otherDeviceId = null;
+        for (JsonNode d : get("/api/v1/me/devices", token).getBody().get("items")) {
+            if (!d.get("isCurrent").asBoolean()) otherDeviceId = d.get("deviceId").asText();
+        }
+        assertThat(delete("/api/v1/me/devices/" + otherDeviceId, token).getStatusCode().value()).isEqualTo(204);
+        all.addAll(expectOneAudit("thu hồi thiết bị"));
+
+        UUID customerId = customerId(phone);
+        jdbc.sql("update identity.customer set kyc_tier = 1 where id = ?").param(customerId).update();
+        String faceId = post("/api/v1/challenges", Map.of("purpose", "CHANGE_PHONE", "factor", "FACE",
+                "payload", Map.of("newPhone", newPhone)), token).getBody().get("challengeId").asText();
+        jdbc.sql("update identity.otp_challenge set consumed_at = ? where id = ?")
+                .params(ts(clock.instant()), UUID.fromString(faceId)).update(); // khuôn mặt đạt (OQ-028)
+        String otpId = post("/api/v1/challenges", Map.of("purpose", "CHANGE_PHONE", "factor", "OTP",
+                "payload", Map.of("newPhone", newPhone)), token).getBody().get("challengeId").asText();
+        all.addAll(newAudits());
+        assertThat(post("/api/v1/me/phone", Map.of("newPhone", newPhone, "faceChallengeId", faceId,
+                "otpChallengeId", otpId, "otp", otpsTo(newPhone).get(0)), token).getStatusCode().value()).isEqualTo(204);
+        all.addAll(expectOneAudit("đổi SĐT"));
+
+        String r1 = session.getBody().get("refreshToken").asText();
+        assertThat(refresh(r1).getStatusCode().value()).isEqualTo(200);
+        all.addAll(newAudits());
+        assertProblem(refresh(r1), 401, "UNAUTHENTICATED");
+        all.addAll(expectOneAudit("dùng lại refresh token"));
+
+        List<String> secrets = new ArrayList<>(List.of(PASSWORD, newPassword, changedPassword, "dev-1", "dev-2"));
+        secrets.addAll(otpsTo(phone));
+        secrets.addAll(otpsTo(newPhone));
+        for (JsonNode audit : all) {
+            assertThat(audit.hasNonNull("actor")).as("actor: %s", audit).isTrue();
+            assertThat(audit.path("action").asText()).as("action: %s", audit).isNotBlank();
+            assertThat(audit.path("ip").asText()).as("ip: %s", audit).isEqualTo(ip);
+            assertThat(audit.path("traceId").asText()).as("traceId: %s", audit).isNotBlank();
+            for (String secret : secrets) assertThat(audit.toString()).doesNotContain(secret);
+        }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("TC-ACC-092: mật khẩu, OTP, token không lọt vào log DEBUG hay event; SĐT đầy đủ chỉ ở data.phone của identity.events")
+    void secretsDoNotLeakIntoLogsOrEvents(CapturedOutput output) {
+        Set<UUID> before = jdbc.sql("select id from outbox").query(UUID.class).set();
+        String phone = newPhone();
+        String newPassword = "mat-khau-moi-cho-092";
+        JsonNode first = register(phone, "dev-1");
+        JsonNode second = loginNewDevice(phone, "dev-2");
+        JsonNode rotated = refresh(second.get("refreshToken").asText()).getBody();
+        assertProblem(login(phone, "sai-mat-khau-roi", "dev-1"), 401, "INVALID_CREDENTIALS");
+        clock.advance(Duration.ofSeconds(31));
+        JsonNode forgot = post("/api/v1/auth/password/forgot", Map.of("phone", phone)).getBody();
+        assertThat(post("/api/v1/auth/password/reset", Map.of("challengeId", forgot.get("challengeId").asText(),
+                "otp", otpsTo(phone).get(0), "newPassword", newPassword)).getStatusCode().value()).isEqualTo(204);
+
+        List<String> secrets = new ArrayList<>(List.of(PASSWORD, newPassword, "sai-mat-khau-roi"));
+        for (JsonNode session : List.of(first, second, rotated)) {
+            secrets.add(session.get("accessToken").asText());
+            secrets.add(session.get("refreshToken").asText());
+        }
+        secrets.addAll(otpsTo(phone));
+
+        String logs = output.getAll();
+        for (String secret : secrets) assertThat(logs).as("log").doesNotContain(secret);
+        assertThat(logs).as("log").doesNotContain(e164(phone)).doesNotContain(phone);
+
+        List<String[]> rows = jdbc.sql("select id, topic, payload::text, headers::text from outbox")
+                .query((rs, n) -> new String[] { rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4) })
+                .list().stream().filter(r -> !before.contains(UUID.fromString(r[0]))).toList();
+        assertThat(rows).isNotEmpty();
+        for (String[] row : rows) {
+            String payload = row[2];
+            if (row[1].equals("identity.events")) payload = ((ObjectNode) readTree(payload)).without("phone").toString();
+            String event = payload + row[3];
+            for (String secret : secrets) assertThat(event).as("event %s", row[1]).doesNotContain(secret);
+            assertThat(event).as("event %s", row[1]).doesNotContain(e164(phone)).doesNotContain(phone);
+        }
+    }
+
     // ================= helpers =================
+
+    /** Audit mới ghi vào outbox kể từ lần gọi trước (test chạy tuần tự). */
+    final Set<UUID> seenAudits = new HashSet<>();
+
+    List<JsonNode> newAudits() {
+        return jdbc.sql("select id, payload::text from outbox where topic = 'audit.records'")
+                .query((rs, n) -> Map.entry(rs.getObject(1, UUID.class), rs.getString(2))).list().stream()
+                .filter(e -> seenAudits.add(e.getKey())).map(e -> readTree(e.getValue())).toList();
+    }
+
+    List<JsonNode> expectOneAudit(String operation) {
+        List<JsonNode> fresh = newAudits();
+        assertThat(fresh).as("audit của thao tác %s", operation).hasSize(1);
+        return fresh;
+    }
+
+    static Set<String> actions(List<JsonNode> audits) {
+        Set<String> actions = new HashSet<>();
+        audits.forEach(a -> actions.add(a.path("action").asText()));
+        return actions;
+    }
+
+    JsonNode readTree(String text) {
+        try {
+            return json.readTree(text);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Tổng giá trị của một counter trên /actuator/prometheus (mọi tag). */
+    double metric(String name) {
+        String body = rest.getForObject("/actuator/prometheus", String.class);
+        return body.lines().filter(l -> l.startsWith(name + "_total"))
+                .mapToDouble(l -> Double.parseDouble(l.substring(l.lastIndexOf(' ') + 1))).sum();
+    }
 
     String newPhone() {
         return String.format("09%08d", SEQUENCE.incrementAndGet());
