@@ -40,7 +40,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ChallengeService {
 
     private static final Logger log = LoggerFactory.getLogger(ChallengeService.class);
-    private static final Set<String> TRANSACTION_PURPOSES = Set.of("P2P", "WITHDRAW");
 
     /** Khớp schema Challenge của hợp đồng. */
     public record View(UUID challengeId, String factor, Instant expiresAt, String destinationMasked,
@@ -87,6 +86,7 @@ public class ChallengeService {
     View issueOtp(String purpose, UUID customerId, String phone, byte[] payloadHash) {
         Instant now = clock.instant();
         counters.acquireSend(purpose, phone, payloadHash, now);
+        if (payloadHash == null) counters.dropDecoy(purpose, phone); // challenge giả cũ cùng mục đích, SĐT (BR-11 d)
         UUID id = Ids.uuidV7();
         String code = OtpCodes.generate();
         Instant expiresAt = now.plus(props.otp().ttl());
@@ -129,8 +129,28 @@ public class ChallengeService {
         }
         counters.recordSend(purpose, phone);
         UUID id = Ids.uuidV7();
-        counters.registerDecoy(id);
-        return view(id, "OTP", now.plus(props.otp().ttl()), phone, now);
+        Instant expiresAt = now.plus(props.otp().ttl());
+        // Như gửi lại challenge thật: challenge cũ cùng mục đích và SĐT, thật hay giả, đều bị thay (BR-11 d)
+        counters.dropDecoy(purpose, phone);
+        store.supersedeByPhone(purpose, phone, now);
+        counters.registerDecoy(id, purpose, phone, expiresAt);
+        return view(id, "OTP", expiresAt, phone, now);
+    }
+
+    /**
+     * SĐT để BR-02 so với mật khẩu ở bước hoàn tất (BR-06 bước 1); null nếu challenge không còn dùng được. Challenge giả
+     * chỉ giữ băm SĐT nên so băm của mật khẩu đã chuẩn hoá (BR-11 c). Hai loại cùng quy tắc "còn dùng được" để không
+     * phân biệt được với nhau.
+     */
+    String phoneForPolicy(UUID id, String purpose, String password) {
+        Instant now = clock.instant();
+        Challenge real = peek(id, purpose);
+        if (real != null) {
+            boolean live = real.consumedAt() == null && real.supersededAt() == null && real.expiresAt().isAfter(now)
+                    && real.attempts() < props.otp().maxAttempts();
+            return live ? real.phone() : null;
+        }
+        return PhoneNumbers.normalize(password).filter(p -> counters.isLiveDecoyFor(id, purpose, p, now)).orElse(null);
     }
 
     private View view(UUID id, String factor, Instant expiresAt, String phone, Instant now) {
@@ -153,8 +173,8 @@ public class ChallengeService {
         Challenge challenge = store.find(id)
                 .filter(c -> c.purpose().equals(purpose) && c.factor().equals("OTP") && owner.test(c)).orElse(null);
         if (challenge == null) {
-            OptionalInt decoy = counters.decoyAttempt(id);
-            throw invalid(decoy.isPresent() ? max - decoy.getAsInt() : null);
+            OptionalInt decoy = counters.decoyAttempt(id, purpose, now);
+            throw invalid(decoy.isPresent() && decoy.getAsInt() <= max ? max - decoy.getAsInt() : null);
         }
         OptionalInt attempts = store.registerAttempt(id, now, max);
         if (attempts.isEmpty()) throw invalid(null);
@@ -166,7 +186,7 @@ public class ChallengeService {
 
     /** Chốt challenge trong transaction của bên gọi; thua cuộc đua thì CHALLENGE_INVALID. */
     void consume(Challenge challenge, Instant now) {
-        if (!store.consume(challenge.id(), null, now)) throw invalid(null);
+        if (!store.consume(challenge.id(), now)) throw invalid(null);
     }
 
     static PlatformException invalid(Integer attemptsRemaining) {
@@ -238,12 +258,14 @@ public class ChallengeService {
     // ---- Xác minh cho lệnh tiền (POST /internal/challenges/{id}/verify) ----
 
     /**
-     * FR-42: challenge chỉ phục vụ một {@code consumerRef}; xác minh lại với cùng ref luôn thành công.
+     * FR-42: kiểm chủ ({@code customerId} của lệnh) trước mọi bước khác, rồi challenge chỉ phục vụ một
+     * {@code consumerRef}; xác minh lại với cùng chủ và cùng ref luôn thành công.
      * @return yếu tố của challenge, để service gọi so với yếu tố lệnh yêu cầu (OQ-049)
      */
-    public String verifyForConsumer(UUID id, String otp, JsonNode payload, String consumerRef) {
+    public String verifyForConsumer(UUID id, UUID customerId, String otp, JsonNode payload, String consumerRef) {
         Instant now = clock.instant();
-        Challenge challenge = store.find(id).filter(c -> TRANSACTION_PURPOSES.contains(c.purpose())).orElse(null);
+        // Bước 0: sai chủ như không tồn tại: không tốn lượt, không attemptsRemaining, không ghi consumer_ref
+        Challenge challenge = store.findTransaction(id, customerId).orElse(null);
         if (challenge == null || !Arrays.equals(challenge.payloadHash(), payloadHash(challenge.purpose(), payload))) {
             throw invalid(null);
         }
@@ -252,16 +274,18 @@ public class ChallengeService {
             throw invalid(null);
         }
         if (challenge.factor().equals("FACE")) {
-            if (store.claimVerifiedFace(id, consumerRef, now) || sameConsumer(id, consumerRef)) return "FACE";
+            if (store.claimVerifiedFace(id, customerId, consumerRef, now) || sameConsumer(id, customerId, consumerRef)) {
+                return "FACE";
+            }
             throw invalid(null);
         }
-        verifyOtp(id, challenge.purpose(), otp, c -> true);
+        verifyOtp(id, challenge.purpose(), otp, c -> customerId.equals(c.customerId()));
         // Thua cuộc đua với chính lần gửi lại của cùng lệnh thì vẫn là thành công
-        if (store.consume(id, consumerRef, now) || sameConsumer(id, consumerRef)) return "OTP";
+        if (store.claim(id, customerId, consumerRef, now) || sameConsumer(id, customerId, consumerRef)) return "OTP";
         throw invalid(null);
     }
 
-    private boolean sameConsumer(UUID id, String consumerRef) {
-        return store.find(id).map(c -> consumerRef.equals(c.consumerRef())).orElse(false);
+    private boolean sameConsumer(UUID id, UUID customerId, String consumerRef) {
+        return store.findTransaction(id, customerId).map(c -> consumerRef.equals(c.consumerRef())).orElse(false);
     }
 }

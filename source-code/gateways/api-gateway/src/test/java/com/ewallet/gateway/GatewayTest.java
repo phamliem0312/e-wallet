@@ -183,6 +183,20 @@ class GatewayTest {
     }
 
     @Test
+    @DisplayName("X-Forwarded-For nhiều phần tử: chỉ phần tử cuối (do BFF ghi) quyết định IP; phần tử đầu giả mạo không né được rate limit")
+    void rateLimitUsesLastForwardedAddress() throws Exception {
+        String realIp = clientIp;
+        for (int i = 0; i < 5; i++) {
+            clientIp = "10.9.9." + i + ", " + realIp; // mỗi lần một IP giả khác ở đầu chuỗi
+            assertThat(send("POST", "/api/v1/auth/login", "{}", null).statusCode()).isEqualTo(200);
+        }
+        clientIp = "10.9.9.99, " + realIp;
+        assertProblem(send("POST", "/api/v1/auth/login", "{}", null), 429, "RATE_LIMITED");
+        clientIp = realIp + ", 198.51.100.251"; // IP khách thật ở đầu, phần tử cuối khác: là IP khác
+        assertThat(send("POST", "/api/v1/auth/login", "{}", null).statusCode()).isEqualTo(200);
+    }
+
+    @Test
     @DisplayName("Request quá kích thước tối đa bị từ chối, không tới identity")
     void oversizedRequestIsRejected() throws Exception {
         HttpResponse<String> response = send("POST", "/api/v1/auth/login", "{\"x\":\"" + "a".repeat(2048) + "\"}", null);

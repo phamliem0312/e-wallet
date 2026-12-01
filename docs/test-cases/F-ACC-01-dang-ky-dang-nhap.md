@@ -1,24 +1,25 @@
 # Test case — F-ACC-01 Đăng ký & đăng nhập
 
-- Nguồn: [SRS F-ACC-01](../srs/features/F-ACC-01-dang-ky-dang-nhap.md) v0.4 (FR, BR, ST, EV, NFR, AC) · hợp đồng [identity/public.yaml](../../source-code/contracts/openapi/identity/public.yaml), [identity/internal.yaml](../../source-code/contracts/openapi/identity/internal.yaml) · [data model §identity](../design/2026-11-04-ewallet-data-model.md)
-- Ngày: 2026-11-10
-- Phạm vi: F-ACC-01.FR-01..43, BR-01..10, ST-01..15, EV-01..09, NFR-01..07, AC-01..53. Chưa có đặc tả UI nên ca E2E chỉ nêu luồng, chưa có câu chữ màn hình.
+- Nguồn: [SRS F-ACC-01](../srs/features/F-ACC-01-dang-ky-dang-nhap.md) v0.7 (FR, BR, ST, EV, NFR, AC) · hợp đồng [identity/public.yaml](../../source-code/contracts/openapi/identity/public.yaml), [identity/internal.yaml](../../source-code/contracts/openapi/identity/internal.yaml) · [data model §identity](../design/2026-11-04-ewallet-data-model.md)
+- Phiên bản: 0.3 · Ngày: 2026-12-01 (tạo 2026-11-10; xem Lịch sử thay đổi)
+- Phạm vi: F-ACC-01.FR-01..43, BR-01..11, ST-01..15, EV-01..09, NFR-01..07, AC-01..56. Chưa có đặc tả UI nên ca E2E chỉ nêu luồng, chưa có câu chữ màn hình.
 
 ## Tóm tắt
 | Mức | Số TC |
 |---|---|
 | UNIT | 6 |
-| INTEGRATION | 3 (1 BLOCKED) |
-| API | 45 (2 BLOCKED một phần: TC-ACC-065, 067) |
+| INTEGRATION | 4 (1 BLOCKED) |
+| API | 47 (2 BLOCKED một phần: TC-ACC-065, 067) |
 | E2E | 5 |
 | NFR | 5 |
-| **Cộng** | **64** |
+| **Cộng** | **67** |
 
-## Trạng thái tự động hoá (2026-11-10)
+## Trạng thái tự động hoá (2026-12-01, code commit b10aba8)
 
-- **Đã có test tự động, đang pass** (`source-code/services/identity/src/test/`): UNIT TC-ACC-001..006 (`DomainRulesTest`); INTEGRATION TC-ACC-010, 012 và API TC-ACC-020..026, 030..036, 040..055, 060..063, 065..068, 070..072, 075, 076, 080 (`IdentityApiTest`, tên test chứa ID).
-- **Mới phủ một phần:** TC-ACC-032 (thiếu dòng c), TC-ACC-055 (chỉ nhánh `LOCKED`), TC-ACC-081 (mới kiểm audit của đăng ký và dùng lại refresh token), TC-ACC-065/067 (khuôn mặt dựng bằng ghi DB).
-- **Chưa có:** TC-ACC-011 (BLOCKED), E2E TC-ACC-085..089 (chưa có web), NFR TC-ACC-090..094.
+- **Build thật:** 84 test JVM, 0 lỗi (identity 54, api-gateway 9, platform 21); web 15 test (`node --test`); E2E M1 `scripts/e2e-m1.mjs` 35/35 bước đạt (web → api-gateway → identity).
+- **Đã có test tự động, đang pass** (`source-code/services/identity/src/test/`, tên test chứa ID): UNIT TC-ACC-001..006 (`DomainRulesTest`); INTEGRATION TC-ACC-010, 012, 039; API TC-ACC-020..026, 030..038, 040..055 (TC-ACC-032 đủ dòng a–d; TC-ACC-055 cả nhánh `LOCKED` và `CLOSED`), 060..063, 065..068, 070..072, 075, 076 (dòng a–g và h–k), 080, 081; NFR TC-ACC-092 (quét log DEBUG và event trong `IdentityApiTest`).
+- **Mới phủ một phần:** TC-ACC-065, 067 và TC-ACC-076 dòng j (challenge `FACE` đã đạt dựng bằng ghi DB, OQ-028).
+- **Chưa có test gắn ID:** TC-ACC-011 (BLOCKED, OQ-024); E2E TC-ACC-085..089 (`e2e-m1` chạy luồng qua web BFF nhưng chưa gắn ID TC, chưa dùng trình duyệt thật); NFR TC-ACC-090, 091, 093, 094.
 
 ## Dữ liệu & môi trường test
 
@@ -218,6 +219,30 @@ Cả hai: không có tài khoản; challenge còn dùng được, `attemptsRemai
 - **Tiền điều kiện:** provider giả được đặt ở chế độ lỗi.
 - **Kết quả mong đợi:** `503 OTP_SEND_FAILED`; không có challenge dùng được; gửi lại ngay sau khi provider hoạt động → `201` (lần lỗi không tính vào trần và không khoá gửi lại).
 
+### TC-ACC-037 — Challenge giả: mật khẩu bằng SĐT bị từ chối như challenge thật
+- **Yêu cầu:** BR-11 (c), FR-02, FR-32, BR-02, BR-06 · **AC:** AC-55 · **Mức:** API · **Ưu tiên:** P1 · **Kỹ thuật:** so sánh cặp phản hồi
+- **Tiền điều kiện:** X đã có tài khoản (đăng ký cho X → challenge giả); Y chưa có tài khoản (challenge thật); Z không có tài khoản (quên mật khẩu → challenge giả); W có tài khoản `ACTIVE` (quên mật khẩu → challenge thật).
+
+| # | Gọi | Cặp challenge | Mật khẩu | Mong đợi |
+|---|---|---|---|---|
+| a | `/auth/register/verify` (OTP `000000`, họ tên và `termsVersion` hợp lệ) | X (giả), Y (thật) | SĐT của chính challenge, dạng `0...` | Cả hai `400 VALIDATION_ERROR`, `errors[].field` = `password`; `code`, `title`, `detail`, `errors` giống hệt |
+| b | như a | X, Y | SĐT của chính challenge, dạng `+84...` | như a |
+| c | `/auth/password/reset` (OTP `000000`) | Z (giả), W (thật) | SĐT của chính challenge | Cả hai `400 VALIDATION_ERROR`, `errors[].field` = `newPassword`; giống hệt |
+| d | sau a–c, gửi lại cùng challenge với mật khẩu hợp lệ, OTP sai | cả 4 | hợp lệ | Cả 4 `422 CHALLENGE_INVALID`, `params.attemptsRemaining` = 4 (bước a–c không tiêu hao lượt) |
+
+### TC-ACC-038 — Challenge giả bị thay khi gửi lại, gắn mục đích, hết lượt như challenge thật
+- **Yêu cầu:** BR-11 (b, d, e), ST-10, FR-12 · **AC:** AC-56 · **Mức:** API · **Ưu tiên:** P1 · **Kỹ thuật:** so sánh cặp phản hồi, đồng hồ điều khiển được
+- **Tiền điều kiện:** X đã có tài khoản, Y chưa có; lúc T bắt đầu đăng ký cho cả hai: G1 (giả, X), R1 (thật, Y). Mọi lần hoàn tất dùng mật khẩu, họ tên, `termsVersion` hợp lệ và OTP sai `000000`.
+
+| # | Bước | Mong đợi (G và R như nhau) |
+|---|---|---|
+| a | T + 30 giây: bắt đầu đăng ký lại cho X, Y → G2, R2; hoàn tất với G1, R1 | `422 CHALLENGE_INVALID`, **không** có `params.attemptsRemaining` |
+| b | Hoàn tất với G2, R2 năm lần, rồi lần thứ 6 | `attemptsRemaining` = 4, 3, 2, 1, 0; lần 6 không có `attemptsRemaining` |
+| c | T + 60 giây: lấy G3, R3; gọi `/auth/password/reset` và `/auth/login/verify` với G3, R3 | `422 CHALLENGE_INVALID` không có `attemptsRemaining` |
+| d | Sau c, hoàn tất đăng ký với G3, R3 | `attemptsRemaining` = 4 (bước c không tiêu hao lượt) |
+| e | T + 90 giây: lấy G4, R4; đợi `expiresAt`; hoàn tất | `422 CHALLENGE_INVALID` không có `attemptsRemaining` |
+| f | Quên mật khẩu: SĐT không có tài khoản (giả) và SĐT `ACTIVE` (thật), lặp lại a và b với `/auth/password/reset` | như a, b |
+
 ### API — Đăng nhập
 
 ### TC-ACC-040 — Đăng nhập từ thiết bị đã biết
@@ -235,6 +260,17 @@ Cả hai: không có tài khoản; challenge còn dùng được, `attemptsRemai
 ### TC-ACC-043 — Đăng nhập đúng đặt lại bộ đếm
 - **Yêu cầu:** BR-07 · **AC:** AC-21 · **Mức:** API · **Ưu tiên:** P2
 - **Kết quả mong đợi:** sai 4, đúng 1, sai 4 → không lần nào `ACCOUNT_TEMP_LOCKED`.
+
+### TC-ACC-039 — Kiểm mật khẩu đồng thời: không vượt ngưỡng, lượt giữ theo thứ tự
+- **Yêu cầu:** FR-17, BR-07 (`[Giả định]` "lượt giữ theo thứ tự", chờ OQ-054) · **AC:** AC-20, AC-21 · **Mức:** INTEGRATION (API + ghi DB) · **Ưu tiên:** P1 · **Kỹ thuật:** đồng thời, xen kẽ cố định
+
+| # | Tình huống | Mong đợi |
+|---|---|---|
+| a | Gửi song song 10 đăng nhập sai mật khẩu và 1 đăng nhập đúng cho cùng tài khoản (bộ đếm = 0) | Số phản hồi `401` + `200` (số lần thật sự so mật khẩu) ≤ 5; còn lại `403 ACCOUNT_TEMP_LOCKED`; lần đúng trả `200` hoặc `403`; `failed_count` ≤ 5 |
+| b | Xen kẽ cố định ở tầng lưu trữ: 1 lượt sai, lượt của mật khẩu đúng, 3 lượt sai (lượt cuối đạt ngưỡng, đặt khoá); rồi chấp nhận lần đúng | Đang khoá thì không cấp lượt mới; sau khi chấp nhận lần đúng: `failed_count` = 3, `locked_until` vẫn còn (khoá do lần sai đặt được giữ) |
+| c | 4 lượt sai rồi lượt của mật khẩu đúng (chính lượt này đạt ngưỡng, đặt khoá); chấp nhận lần đúng | `failed_count` = 0, `locked_until` null (khoá do chính nó đặt được gỡ) |
+
+- **Ghi chú:** test hiện có `concurrentWrongPasswordsCannotExceedLockout` (a), `correctPasswordKeepsLockSetByConcurrentFailures` (b, c).
 
 ### TC-ACC-044 — Tài khoản `LOCKED` và `CLOSED`
 - **Yêu cầu:** FR-18, ST-05 · **AC:** AC-22 · **Mức:** API · **Ưu tiên:** P1
@@ -367,11 +403,12 @@ Cả hai: không có tài khoản; challenge còn dùng được, `attemptsRemai
 ### API — Challenge giao dịch
 
 ### TC-ACC-075 — Cấp challenge P2P gửi OTP tới SĐT đăng ký
-- **Yêu cầu:** FR-41, EV-03 · **AC:** AC-48 · **Mức:** API · **Ưu tiên:** P1
-- **Kết quả mong đợi:** `201`; OTP tới SĐT của người gọi, không tới `recipientPhone`; cấp lại cùng payload trước 30 giây → `429`; payload khác → challenge mới sống song song.
+- **Yêu cầu:** FR-41, EV-03, FR-12, ST-10 · **AC:** AC-48, AC-54 · **Mức:** API · **Ưu tiên:** P1
+- **Kết quả mong đợi:** `201`; OTP tới SĐT của người gọi, không tới `recipientPhone`; cấp lại cùng payload trước 30 giây → `429`; payload khác → challenge mới sống song song (challenge của payload đầu vẫn xác minh được); cả hai lần cấp đều tính vào trần gửi của SĐT và mục đích `P2P`.
+- **Ghi chú:** phạm vi "sống song song theo nội dung" là giả định của SRS FR-12, chờ OQ-053.
 
 ### TC-ACC-076 — Xác minh challenge theo `consumerRef`
-- **Yêu cầu:** FR-42, ST-07, ST-11 · **AC:** AC-49 · **Mức:** API · **Ưu tiên:** P1 · **Kỹ thuật:** bảng quyết định
+- **Yêu cầu:** FR-42, FR-10, ST-07, ST-11 · **AC:** AC-49 · **Mức:** API · **Ưu tiên:** P1 · **Kỹ thuật:** bảng quyết định
 
 | # | Gọi `POST /internal/challenges/{id}/verify` | Mong đợi |
 |---|---|---|
@@ -382,6 +419,12 @@ Cả hai: không có tài khoản; challenge còn dùng được, `attemptsRemai
 | e | (challenge khác) OTP sai | `422`, `params.attemptsRemaining` = 4 |
 | f | (challenge khác) lần đầu không kèm OTP | `422 CHALLENGE_INVALID` |
 | g | Challenge của mục đích `LOGIN_NEW_DEVICE` | `422 CHALLENGE_INVALID` |
+| h | (challenge mới C' của A) `customerId` = B, OTP đúng, `consumerRef` K3 | `422 CHALLENGE_INVALID`, không có `params.attemptsRemaining`; DB: `attempts` của C' không đổi, `consumer_ref` null; sau đó A với OTP đúng, K3 → `200` |
+| i | (sau a) `customerId` = B, cùng K1, không kèm OTP | `422 CHALLENGE_INVALID` |
+| j | Challenge `FACE` đã đạt của A, `customerId` = B | `422 CHALLENGE_INVALID`; sau đó A → `200 {factor: FACE}` |
+| k | Thiếu `customerId` | `400 VALIDATION_ERROR` |
+
+Mọi dòng a–g gửi `customerId` = A (chủ challenge). Dòng j dựng challenge `FACE` đã đạt bằng ghi DB (OQ-028).
 
 ### API — Giới hạn tần suất, audit
 
@@ -449,3 +492,11 @@ Chưa có đặc tả UI của F-ACC-01; các ca dưới nêu luồng, chi tiế
 | — | Luồng khuôn mặt (OQ-028) | SRS FR-35 | TC-ACC-065, 067 |
 | — | Quy tắc che tên (OQ-009, OQ-047) | EV-01 | TC-ACC-004 |
 | — | Giá trị tham số `auth.*` (OQ-036); hành vi nhiều tab (OQ-037) | SRS BR, FR-26 | Mọi ca dùng số liệu minh hoạ; TC-ACC-012 |
+
+## Lịch sử thay đổi
+
+| Phiên bản | Ngày | Thay đổi | Lý do |
+|---|---|---|---|
+| 0.1 | 2026-11-10 | Tạo mới: 64 TC từ SRS v0.4 | |
+| 0.2 | 2026-12-01 | Thêm TC-ACC-037 (challenge giả: mật khẩu bằng SĐT), TC-ACC-038 (challenge giả bị thay, gắn mục đích, hết lượt, hết hạn); TC-ACC-076 thêm dòng h–k (kiểm chủ challenge qua `customerId`). Nguồn SRS v0.6 | Review tài liệu F-ACC-01 (P0 kiểm chủ challenge, P1 dò SĐT qua challenge giả) |
+| 0.3 | 2026-12-01 | Thêm TC-ACC-039 (kiểm mật khẩu đồng thời, lượt giữ theo thứ tự; thay tên tạm "TC-ACC-042 (đồng thời)" trong code); cập nhật trạng thái tự động hoá theo test thật và số liệu build (84 JVM, web 15, e2e-m1 35/35). Nguồn SRS v0.7 | Khớp code commit b10aba8 |

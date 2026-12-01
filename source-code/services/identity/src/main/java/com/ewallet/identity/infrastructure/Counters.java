@@ -6,11 +6,13 @@ import com.ewallet.platform.core.error.CommonErrorCode;
 import com.ewallet.platform.core.error.PlatformException;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 
 /**
@@ -71,18 +73,53 @@ public class Counters {
         return now.plus(props.otp().resendAfter());
     }
 
-    /** Challenge giả (SĐT đã đăng ký khi đăng ký; SĐT không có tài khoản khi quên mật khẩu): đếm lượt như thật. */
-    public void registerDecoy(UUID challengeId) {
-        redis.opsForValue().set("decoy:" + challengeId, "0", props.otp().ttl());
+    // ---- Challenge giả (BR-11; data model mục "Challenge giả (Redis)") ----
+
+    /**
+     * Ghi challenge giả và đặt nó làm challenge giả còn sống của (mục đích, SĐT). {@code expiresAt} nằm trong hash để
+     * hạn được so bằng đồng hồ của ứng dụng như challenge thật; TTL chỉ để Redis tự dọn.
+     */
+    public void registerDecoy(UUID challengeId, String purpose, String phone, Instant expiresAt) {
+        String key = "decoy:" + challengeId;
+        redis.opsForHash().putAll(key, Map.of("purpose", purpose, "phone", digest(phone), "attempts", "0",
+                "expiresAt", String.valueOf(expiresAt.toEpochMilli())));
+        redis.expire(key, props.otp().ttl());
+        redis.opsForValue().set(activeDecoyKey(purpose, phone), challengeId.toString(), props.otp().ttl());
     }
 
-    /** @return số lần đã nhập vào challenge giả; rỗng nếu không phải challenge giả, đã hết hạn hoặc hết lượt */
-    public OptionalInt decoyAttempt(UUID challengeId) {
-        String key = "decoy:" + challengeId;
-        if (!Boolean.TRUE.equals(redis.hasKey(key))) return OptionalInt.empty();
-        Long attempts = redis.opsForValue().increment(key);
-        return attempts == null || attempts > props.otp().maxAttempts()
-                ? OptionalInt.empty() : OptionalInt.of(attempts.intValue());
+    /** Cấp challenge mới (thật hoặc giả) cho (mục đích, SĐT): vô hiệu challenge giả còn sống (BR-11 d). */
+    public void dropDecoy(String purpose, String phone) {
+        String old = redis.opsForValue().getAndDelete(activeDecoyKey(purpose, phone));
+        if (old != null) redis.delete("decoy:" + old);
+    }
+
+    /**
+     * Một lần nhập mã vào challenge giả, nguyên tử. Sai mục đích, không tồn tại hoặc hết hạn: không tăng lượt.
+     * @return số lần đã nhập sau lần này; rỗng nếu không có challenge giả còn hạn của mục đích này
+     */
+    public OptionalInt decoyAttempt(UUID challengeId, String purpose, Instant now) {
+        Long attempts = redis.execute(DECOY_ATTEMPT, List.of("decoy:" + challengeId), purpose,
+                String.valueOf(now.toEpochMilli()));
+        return attempts == null || attempts < 0 ? OptionalInt.empty() : OptionalInt.of(attempts.intValue());
+    }
+
+    /** Challenge giả còn dùng được của mục đích này có được cấp cho {@code phone} không (BR-11 c: chính sách mật khẩu). */
+    public boolean isLiveDecoyFor(UUID challengeId, String purpose, String phone, Instant now) {
+        List<Object> v = redis.opsForHash().multiGet("decoy:" + challengeId,
+                List.of("purpose", "phone", "attempts", "expiresAt"));
+        return purpose.equals(v.get(0)) && digest(phone).equals(v.get(1)) && v.get(2) != null && v.get(3) != null
+                && Long.parseLong((String) v.get(2)) < props.otp().maxAttempts()
+                && now.toEpochMilli() < Long.parseLong((String) v.get(3));
+    }
+
+    private static final RedisScript<Long> DECOY_ATTEMPT = RedisScript.of("""
+            local v = redis.call('HMGET', KEYS[1], 'purpose', 'expiresAt')
+            if v[1] ~= ARGV[1] or not v[2] or tonumber(ARGV[2]) >= tonumber(v[2]) then return -1 end
+            return redis.call('HINCRBY', KEYS[1], 'attempts', 1)
+            """, Long.class);
+
+    private static String activeDecoyKey(String purpose, String phone) {
+        return "decoy:active:" + purpose + ":" + digest(phone);
     }
 
     private long increment(String key, long windowSeconds) {

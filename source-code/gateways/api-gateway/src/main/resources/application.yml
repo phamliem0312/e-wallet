@@ -29,3 +29,4 @@ ewallet:
     rate-limit:
       limit: 100
       window: PT1M
+      timeout: 200ms               # chờ Redis tối đa; quá thì cho qua (fail-open) thay vì treo request

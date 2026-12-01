@@ -99,10 +99,9 @@ public class AuthService {
         counters.checkRate("otp-verify-ip", client.ip());
         Instant now = clock.instant();
         // (1) Định dạng và chính sách: không tiêu hao lượt OTP, challenge giữ nguyên
-        Challenge known = challenges.peek(challengeId, "REGISTER");
         String name = FullNames.normalize(fullName)
                 .orElseThrow(() -> validation("fullName", "INVALID", "must be 1-128 characters without control characters"));
-        requirePolicy("password", password, known == null ? null : known.phone());
+        requirePolicy("password", password, challenges.phoneForPolicy(challengeId, "REGISTER", password));
         String currentTerms = props.terms().currentVersion();
         if (!currentTerms.equals(termsVersion)) {
             throw new PlatformException(IdentityErrorCode.CONSENT_REQUIRED, Map.of("currentTermsVersion", currentTerms));
@@ -199,27 +198,28 @@ public class AuthService {
      *                           INVALID_CREDENTIALS khi sai mật khẩu
      */
     void verifyPassword(Customer customer, String password, Instant now, Client client, String failureAction) {
-        Credential credential = customers.credential(customer.id());
-        if (credential.lockedUntil() != null) {
-            if (credential.lockedUntil().isAfter(now)) {
-                long seconds = Math.max(1, Duration.between(now, credential.lockedUntil()).toSeconds());
-                throw new PlatformException(IdentityErrorCode.ACCOUNT_TEMP_LOCKED, Map.of("retryAfterSeconds", seconds));
-            }
-            customers.resetFailures(customer.id());
+        // Giữ lượt (tính như một lần sai) trước khi băm: yêu cầu đồng thời không thể cùng được kiểm quá ngưỡng.
+        // ponytail: lượt đạt ngưỡng của mật khẩu đúng khoá tài khoản trong lúc băm (vài chục ms) rồi tự gỡ; cần tránh
+        // thì đếm lượt đang giữ ở cột riêng (đổi DDL).
+        Credential reserved = customers.reserveAttempt(customer.id(), now, props.login().maxFailures(),
+                props.login().lockDuration()).orElse(null);
+        if (reserved == null) {
+            Instant lockedUntil = customers.credential(customer.id()).lockedUntil();
+            long seconds = lockedUntil == null ? 1 : Math.max(1, Duration.between(now, lockedUntil).toSeconds());
+            throw new PlatformException(IdentityErrorCode.ACCOUNT_TEMP_LOCKED, Map.of("retryAfterSeconds", seconds));
         }
-        if (!passwords.matches(password, credential.passwordHash())) {
-            Credential after = customers.recordFailure(customer.id(), now, props.login().maxFailures(),
-                    props.login().lockDuration());
-            audit.record(failureAction, customer.id(), "customer:" + customer.id(), client,
-                    Map.of("reason", "INVALID_CREDENTIALS"));
-            count("identity.login", "result", "invalid_credentials");
-            if (after.lockedUntil() != null && after.lockedUntil().isAfter(now)) {
-                audit.record("ACCOUNT_TEMP_LOCKED", customer.id(), "customer:" + customer.id(), client, Map.of());
-                count("identity.lockout");
-            }
-            throw error(IdentityErrorCode.INVALID_CREDENTIALS);
+        if (passwords.matches(password, reserved.passwordHash())) {
+            customers.passwordAccepted(customer.id(), reserved);
+            return;
         }
-        customers.resetFailures(customer.id());
+        audit.record(failureAction, customer.id(), "customer:" + customer.id(), client,
+                Map.of("reason", "INVALID_CREDENTIALS"));
+        count("identity.login", "result", "invalid_credentials");
+        if (reserved.lockedUntil() != null) { // chính lần sai này đạt ngưỡng
+            audit.record("ACCOUNT_TEMP_LOCKED", customer.id(), "customer:" + customer.id(), client, Map.of());
+            count("identity.lockout");
+        }
+        throw error(IdentityErrorCode.INVALID_CREDENTIALS);
     }
 
     // ---- Quên mật khẩu ----
@@ -237,8 +237,7 @@ public class AuthService {
     public void completePasswordReset(UUID challengeId, String otp, String newPassword, Client client) {
         counters.checkRate("otp-verify-ip", client.ip());
         Instant now = clock.instant();
-        Challenge known = challenges.peek(challengeId, "RESET_PASSWORD");
-        requirePolicy("newPassword", newPassword, known == null ? null : known.phone());
+        requirePolicy("newPassword", newPassword, challenges.phoneForPolicy(challengeId, "RESET_PASSWORD", newPassword));
         Challenge challenge = challenges.verifyOtp(challengeId, "RESET_PASSWORD", otp, c -> true);
         String passwordHash = passwords.encode(newPassword);
         tx.executeWithoutResult(status -> {

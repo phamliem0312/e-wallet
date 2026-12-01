@@ -54,9 +54,11 @@ class GatewayConfig {
     }
 
     /**
-     * Rate limit theo IP của khách (NFR-S-03), cửa sổ cố định trên Redis. IP lấy từ X-Forwarded-For, tin
-     * {@code max-trusted-index} bước proxy (web BFF đứng trước gateway). Redis lỗi thì cho qua (ghi log): mất rate limit
-     * tạm thời tốt hơn khách không đăng nhập được; identity vẫn còn giới hạn riêng của nó.
+     * Rate limit theo IP của khách (NFR-S-03), cửa sổ cố định trên Redis. IP là phần tử thứ {@code max-trusted-index}
+     * tính từ cuối X-Forwarded-For: BFF ghi đè header này bằng đúng một IP khách, nên với giá trị 1 là IP do BFF ghi;
+     * phần tử khách tự thêm phía trước bị bỏ qua. Redis lỗi hoặc không trả lời trong {@code rate-limit.timeout} thì cho
+     * qua (ghi log): mất rate limit tạm thời tốt hơn khách không đăng nhập được. Lưu ý identity dùng cùng Redis cho
+     * giới hạn của nó, nên khi Redis chết thì không còn lớp giới hạn nào.
      * ponytail: cửa sổ cố định cho phép tối đa 2 lần ngưỡng quanh ranh giới cửa sổ.
      */
     @Bean
@@ -71,6 +73,8 @@ class GatewayConfig {
             String key = "gw:rl:" + ip + ":" + now / windowSeconds;
             Mono<Long> count = redis.opsForValue().increment(key)
                     .flatMap(n -> n == 1 ? redis.expire(key, props.rateLimit().window()).thenReturn(n) : Mono.just(n))
+                    // Không có timeout thì Redis treo/chết làm request chờ tới timeout lệnh của Lettuce (60 giây)
+                    .timeout(props.rateLimit().timeout())
                     .onErrorResume(e -> {
                         log.warn("Rate limit store unavailable; letting request through", e);
                         return Mono.just(0L);

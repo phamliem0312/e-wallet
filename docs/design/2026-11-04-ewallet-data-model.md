@@ -476,7 +476,7 @@ erDiagram
 | # | Truy vấn | Ai / khi nào | Tần suất (giả định) | Index |
 |---|---|---|---|---|
 | Q1 | Tra khách và credential theo SĐT | `POST /auth/login`, quên mật khẩu, kiểm SĐT đã đăng ký | ~50/giây lúc cao điểm (F-ACC-01.NFR-01) | `uq_customer_phone`, PK `credential` |
-| Q2 | Tăng bộ đếm sai nguyên tử, khoá khi đạt ngưỡng; đặt lại về 0 | Đăng nhập sai/đúng, đổi/đặt lại mật khẩu | Thấp | PK `credential` |
+| Q2 | Giữ lượt kiểm mật khẩu nguyên tử, khoá khi đạt ngưỡng; trừ lại khi mật khẩu đúng | Đăng nhập sai/đúng, đổi/đặt lại mật khẩu | Thấp | PK `credential` |
 | Q3 | Tìm thiết bị theo `(customer_id, fingerprint_hash)` | Đăng nhập | Như Q1 | `uq_device_fingerprint` |
 | Q4 | Liệt kê thiết bị còn tin cậy của một khách | `GET /me/devices` | Rất thấp | `uq_device_fingerprint` (tiền tố `customer_id`; mỗi khách vài dòng) |
 | Q5 | Tra refresh token theo hash; xoay vòng bằng `UPDATE ... WHERE used_at IS NULL AND revoked_at IS NULL` rồi thêm token mới | `POST /auth/refresh` | ~100/giây (150k khách hoạt động/ngày, làm mới mỗi 5 phút khi đang dùng) | `uq_refresh_token_hash` |
@@ -566,19 +566,29 @@ create table identity.credential (
 | Quyết định | Lý do | Nguồn |
 |---|---|---|
 | `ck_credential_algo` | Chặn ghi băm bằng thuật toán khác (bcrypt, SHA) do lỗi cấu hình | NFR-02 |
-| Bộ đếm cộng nguyên tử bằng `UPDATE`, không đọc-rồi-ghi | Nhiều lần thử đồng thời không lọt qua ngưỡng | FR-17, BR-07 |
+| Giữ trước một lượt bằng một câu `UPDATE` nguyên tử **trước khi** băm Argon2 | Kiểm mật khẩu xong mới cộng bộ đếm thì các lần thử đồng thời đều được kiểm, vượt ngưỡng. Không giữ transaction hay khoá dòng trong lúc băm | FR-17, BR-07 |
 | `locked_until` là khoá tạm; `customer.status = LOCKED` là khoá do nhân viên | Hai cơ chế khác nhau: hết giờ tự mở / phải có người mở | FR-17, FR-18 |
 
 ```pgsql
--- Sai mật khẩu (chỉ khi không đang khoá; trong thời gian khoá không tăng — FR-17)
+-- 1. Giữ lượt, trước khi kiểm mật khẩu. Lượt được tính là một lần sai ngay từ đầu; khoá đã hết hạn thì đếm lại từ 1.
+--    0 dòng = đang khoá tạm: không kiểm mật khẩu.
 update identity.credential
-   set failed_count = failed_count + 1,
-       locked_until = case when failed_count + 1 >= :max_failures then now() + :lock_duration else locked_until end
- where customer_id = :id and (locked_until is null or locked_until <= now());
--- Đúng mật khẩu, đặt lại mật khẩu, hết thời gian khoá:
-update identity.credential set failed_count = 0, locked_until = null where customer_id = :id;
+   set failed_count = case when locked_until <= :now then 1 else failed_count + 1 end,
+       locked_until = case when (case when locked_until <= :now then 1 else failed_count + 1 end) >= :max_failures
+                           then :now + :lock_duration else null end
+ where customer_id = :id and (locked_until is null or locked_until <= :now)
+returning failed_count, locked_until;
+-- 2. Chỉ khi mật khẩu đúng: bỏ các lần sai tính tới lượt này (:reserved_count), chỉ gỡ khoá nếu chính lượt này đặt.
+--    Khoá do lần sai đồng thời giữ lượt sau đặt vẫn giữ (BR-07 [Giả định], OQ-054).
+update identity.credential
+   set failed_count = greatest(failed_count - :reserved_count, 0),
+       locked_until = case when :reserved_set_lock then null else locked_until end
+ where customer_id = :id;
+-- Đặt lại mật khẩu:
+update identity.credential
+   set password_hash = :hash, changed_at = :now, failed_count = 0, locked_until = null
+ where customer_id = :id;
 ```
-Khi khoá hết hạn, bước đặt lại về 0 phải chạy trước lần cộng kế tiếp (ứng dụng gọi câu thứ hai khi thấy `locked_until <= now()`).
 
 **Dữ liệu cá nhân:** `password_hash` không bao giờ ra khỏi `identity`; không log.
 
@@ -697,7 +707,7 @@ create table identity.otp_challenge (
   constraint ck_challenge_terminal      check (consumed_at is null or superseded_at is null),
   constraint ck_challenge_consumer_ref  check (consumer_ref is null or (consumed_at is not null and purpose in ('P2P','WITHDRAW')))
 );
--- Q8: tối đa một challenge còn sống cho cùng (mục đích, yếu tố, đối tượng, nội dung lệnh)
+-- Q8: tối đa một challenge còn sống cho cùng mục đích và đối tượng (SRS F-ACC-01 §1.3: chủ, yếu tố, nội dung lệnh; OQ-053)
 create unique index uq_challenge_active on identity.otp_challenge
   (purpose, factor, (coalesce(customer_id::text, phone)), (coalesce(payload_hash, '\x'::bytea)))
   where consumed_at is null and superseded_at is null;
@@ -712,7 +722,9 @@ create unique index uq_challenge_active on identity.otp_challenge
 | `uq_challenge_active` | FR-12 thành bất biến của DB: cấp challenge mới phải vô hiệu challenge cũ trước, nếu không insert bị từ chối. Hai lần gửi lại đồng thời: một bên thua, không có hai OTP cùng sống. Lệnh khác nội dung (khác `payload_hash`) sống song song được | FR-12, FR-10 |
 | `consumer_ref` chỉ có khi đã `consumed_at` và chỉ cho mục đích giao dịch | Challenge phục vụ đúng một lệnh; xác minh lại cùng `consumerRef` vẫn thành công | FR-42 |
 | Không có cột trạng thái | `EXPIRED` suy từ `expires_at`, `EXHAUSTED` suy từ `attempts` so với `auth.otp.max_attempts` (tham số cấu hình, không cố định trong DB) | ST-06..ST-11 |
-| Đếm số lần gửi OTP và `resendAfter` nằm ở Redis, không ở bảng này | SĐT chưa đăng ký không có hàng trong bảng; đếm ở DB làm hành vi giới hạn tần suất khác nhau giữa SĐT có và không có tài khoản, tức là dò được tài khoản | FR-02, FR-13, FR-32; design (Redis đếm OTP); xem DQ2 |
+| Đếm số lần gửi OTP và `resendAfter` nằm ở Redis, không ở bảng này | SĐT chưa đăng ký không có hàng trong bảng; đếm ở DB làm hành vi giới hạn tần suất khác nhau giữa SĐT có và không có tài khoản, tức là dò được tài khoản. Trần gửi theo `(mục đích, SĐT)`; mốc gửi lại theo `(mục đích, SĐT, nội dung lệnh)` (FR-12) | FR-02, FR-13, FR-32; design (Redis đếm OTP); xem DQ2 |
+| Challenge giả nằm ở Redis, không ở bảng này | Không có `customer_id` để thoả `ck_challenge_owner` với `RESET_PASSWORD`; và không để lại dấu vết của SĐT không có tài khoản trong DB. Hành vi phải giống hệt challenge thật (BR-11), xem mục "Challenge giả (Redis)" dưới | FR-02, FR-32, BR-11 |
+| Xác minh nội bộ kiểm `customer_id` | Chủ challenge chỉ `identity` biết; `payment` gửi `customerId` của lệnh, câu truy vấn so khớp. Sai chủ cho 0 dòng, không tốn lượt | FR-42, FR-10 |
 
 ```pgsql
 -- Nhập sai/đúng OTP: tăng lượt nguyên tử; 0 dòng = hết hạn, hết lượt, đã dùng hoặc bị thay → CHALLENGE_INVALID
@@ -723,13 +735,36 @@ returning attempts;
 update identity.otp_challenge set superseded_at = now()
  where purpose = :purpose and factor = :factor and coalesce(customer_id::text, phone) = :subject
    and coalesce(payload_hash, '\x'::bytea) = :payload and consumed_at is null and superseded_at is null;
--- Xác minh challenge giao dịch (FR-42), bước 1: xác minh lại với cùng consumerRef thì thành công, không cần OTP,
+-- Cấp challenge giả (BR-11 d): vô hiệu challenge thật còn sống cùng mục đích và SĐT (chỉ REGISTER, RESET_PASSWORD)
+update identity.otp_challenge set superseded_at = now()
+ where purpose = :purpose and phone = :phone and payload_hash is null and consumed_at is null and superseded_at is null;
+-- Xác minh challenge giao dịch (FR-42), bước 0: kiểm chủ TRƯỚC mọi kiểm tra khác, kể cả trước bước 1 và trước khi
+-- tăng attempts; 0 dòng (không tồn tại, không phải mục đích giao dịch, hoặc customerId khác chủ) → CHALLENGE_INVALID,
+-- không tốn lượt, không có attemptsRemaining. Áp cho cả factor OTP và FACE.
+select factor, payload_hash, consumer_ref from identity.otp_challenge
+ where id = :id and customer_id = :customer_id and purpose in ('P2P','WITHDRAW');
+-- bước 1: xác minh lại với cùng consumerRef thì thành công, không cần OTP,
 -- kể cả khi expires_at đã qua (challenge phải còn dùng được trong cửa sổ idempotency của lệnh)
-select 1 from identity.otp_challenge where id = :id and consumer_ref = :ref and consumed_at is not null;
+select 1 from identity.otp_challenge
+ where id = :id and customer_id = :customer_id and consumer_ref = :ref and consumed_at is not null;
 -- bước 2 (lần đầu, sau khi ứng dụng đã so khớp OTP và payload_hash): claim nguyên tử, chỉ một consumerRef thắng
 update identity.otp_challenge set consumed_at = now(), consumer_ref = :ref
- where id = :id and consumed_at is null and superseded_at is null and expires_at > now();   -- 0 dòng = không hợp lệ
+ where id = :id and customer_id = :customer_id
+   and consumed_at is null and superseded_at is null and expires_at > now();   -- 0 dòng = không hợp lệ
 ```
+
+**Challenge giả (Redis)** — SRS F-ACC-01 BR-11. Không có hàng trong `otp_challenge`; mọi khoá có TTL = `auth.otp.ttl`, khoá chỉ chứa băm (`digest` = 16 byte đầu SHA-256 của SĐT E.164, như các khoá đếm khác), không chứa SĐT dạng rõ.
+
+| Khoá | Kiểu | Nội dung | Dùng cho |
+|---|---|---|---|
+| `decoy:<challengeId>` | hash | `purpose`, `phone` = digest SĐT đã cấp, `attempts` (số lần đã nhập), `expiresAt` (epoch ms) | BR-11 a, b, c, e |
+| `decoy:active:<purpose>:<digest>` | string | `challengeId` của challenge giả còn sống mới nhất cho (mục đích, SĐT) | BR-11 d |
+
+- **Cấp** (thật hoặc giả) cho (mục đích, SĐT): đọc `decoy:active:<purpose>:<digest>`, có thì `DEL decoy:<id cũ>`. Cấp giả thì thêm chạy câu `update` "Cấp challenge giả" ở trên, rồi ghi `decoy:<id mới>` và đặt lại `decoy:active:...` = id mới. Cấp thật vẫn chạy câu "Cấp challenge mới" như cũ.
+- **Hạn** so bằng đồng hồ ứng dụng với `expiresAt` trong hash (như `otp_challenge.expires_at` so với `now` của ứng dụng), không dựa vào TTL; TTL của khoá chỉ để Redis tự dọn. Còn hạn khi `now < expiresAt`.
+- **Nhập mã** vào id không có trong bảng (một script Lua, nguyên tử): `HMGET decoy:<id> purpose expiresAt`; không có khoá, `purpose` khác mục đích của endpoint, hoặc `now >= expiresAt` → `CHALLENGE_INVALID` không kèm `attemptsRemaining`, **không** `HINCRBY`. Đúng mục đích → `HINCRBY attempts 1` = n; n ≤ `auth.otp.max_attempts` → `CHALLENGE_INVALID` kèm `attemptsRemaining` = max − n; n > max → không kèm.
+- **Chính sách mật khẩu** ở bước hoàn tất (BR-06 bước 1, SRS BR-11 c): chỉ khi challenge giả **còn dùng được** (đúng `purpose`, `attempts < auth.otp.max_attempts`, `now < expiresAt`; khoá còn tức là chưa bị thay), mật khẩu có dạng SĐT hợp lệ (BR-01) thì chuẩn hoá, tính digest và so với `phone`; bằng → `VALIDATION_ERROR` như challenge thật. Challenge đã chết thì bỏ qua so SĐT, đi tiếp xuống kiểm mã và trả `CHALLENGE_INVALID`. Bước này không đổi `attempts`.
+- Redis khởi động lại thì challenge giả mất, trả như challenge hết hạn (cùng rủi ro đã ghi ở DQ2).
 
 **Dữ liệu cá nhân:** `phone`. Xoá sau 7 ngày. `payload_hash` là băm, không chứa nội dung lệnh.
 
@@ -1105,5 +1140,8 @@ Bảng `internal_blacklist` chuyển từ `kyc` sang `aml_db`. Mọi DB đều c
 
 | Ngày | Thay đổi | Lý do / nguồn |
 |---|---|---|
+| 2026-12-01 (3) | Mục `identity.credential` và Q2: thay SQL "kiểm xong mới cộng" bằng giữ lượt nguyên tử trước khi băm và trừ lại khi đúng (SRS BR-07 v0.7). Không đổi DDL | Soát tài liệu; khớp code `identity` commit b10aba8 |
+| 2026-12-01 (2) | Mục "Challenge giả (Redis)": thêm trường `expiresAt` (hạn so bằng đồng hồ ứng dụng, TTL chỉ để dọn); nhập mã kiểm hạn trong cùng script Lua; chính sách mật khẩu chỉ so SĐT khi challenge giả còn dùng được (SRS BR-11 c v0.7). Không đổi DDL | Khớp code `identity` commit b10aba8 |
+| 2026-12-01 | Mục `identity.otp_challenge`: truy vấn xác minh nội bộ (FR-42) thêm bước 0 kiểm chủ và điều kiện `customer_id = :customer_id` ở bước 1, 2; thêm câu vô hiệu challenge thật khi cấp challenge giả; thêm mục "Challenge giả (Redis)" (khoá, cấp, nhập mã, chính sách mật khẩu); ghi chú mốc gửi lại theo nội dung lệnh; chú thích `uq_challenge_active` trỏ định nghĩa "đối tượng" của SRS §1.3 (OQ-053). Không đổi DDL. Các câu truy vấn mới đã chạy trên PostgreSQL 16 | Review tài liệu F-ACC-01 (P0 kiểm chủ challenge, P1 challenge giả, P1 FR-12); SRS F-ACC-01 v0.6 |
 | 2026-11-04 | Mục `identity` viết lại: thêm ERD, bảng truy vấn, khối lượng, ẩn danh. `customer`: thêm `version`, `updated_at`, kiểm chuẩn hoá SĐT và họ tên, `full_name` `NOT NULL`, bỏ `email`. `credential`: kiểm Argon2id. `device`: `trusted` → `trusted_at`, kiểm độ dài fingerprint. `refresh_token`: thêm `family_expires_at`, `created_at`, ràng buộc hạn, index thu hồi. `otp_challenge`: thêm `superseded_at`, `created_at`, `code_hash` nullable, 13 `CHECK`, `uq_challenge_active`. `consent`: `ip`, `user_agent` `NOT NULL`, kiểm `purpose`, `REVOKE UPDATE, DELETE`. Thêm khoá ngoại nội bộ. DDL và 75 ca kiểm đã chạy trên PostgreSQL 16. Thêm DQ1, DQ2 (OQ-045, OQ-046) | Đối chiếu SRS F-ACC-01 bằng skill `data-model-design`. Không phá tương thích: chưa có dữ liệu thật |
 | 2026-11-04 | Mục `payment`: thêm `version`, `trace_id`, `failure_detail`; 8 ràng buộc `CHECK` mới (tự chuyển, P2P không `UNKNOWN`, trường theo loại lệnh, bước saga theo loại, `FAILED` có mã, phí có rule, lời nhắn, `version`/`check_attempts`); 2 index mới (lệnh treo theo ví, theo thời gian); `wallet_activity` partition theo tháng, thêm `CHECK`. Thêm ERD, bảng truy vấn, khối lượng. DDL và 14 ca vi phạm đã chạy thử trên PostgreSQL 16 | Đối chiếu SRS F-PAY-03 bằng skill `data-model-design`. Không phá tương thích: chưa có dữ liệu thật |

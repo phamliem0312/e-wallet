@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import { clientIp, trustedHops } from "@/lib/client-ip";
+import { refreshOutcome } from "@/lib/refresh-outcome";
+import { singleFlight } from "@/lib/single-flight";
 import {
   ACCESS_COOKIE,
   AuthSession,
@@ -15,6 +19,8 @@ import {
  * (hợp đồng contracts/openapi/identity/public.yaml). Token không bao giờ đi về trình duyệt.
  */
 const GATEWAY = process.env.GATEWAY_URL ?? "http://localhost:8080";
+/** Topology giả định ghi ở README (mục X-Forwarded-For). */
+const PROXY_HOPS = trustedHops(process.env.TRUSTED_PROXY_HOPS);
 
 type Rule = { method: string; auth: boolean; session?: boolean; device?: boolean };
 
@@ -47,6 +53,28 @@ function problem(status: number, code: string) {
 
 type Jar = Awaited<ReturnType<typeof cookies>>;
 
+/** Phần response của gateway được chuyển lại trình duyệt. */
+type Captured = { status: number; text: string | null; contentType: string | null; retryAfter: string | null };
+
+async function capture(res: Response): Promise<Captured> {
+  return { status: res.status, text: res.status === 204 ? null : await res.text(),
+    contentType: res.headers.get("content-type"), retryAfter: res.headers.get("retry-after") };
+}
+
+function toResponse(c: Captured) {
+  const headers = new Headers();
+  if (c.contentType) headers.set("content-type", c.contentType);
+  if (c.retryAfter) headers.set("retry-after", c.retryAfter);
+  return new NextResponse(c.text, { status: c.status, headers });
+}
+
+/** Refresh bị từ chối nhưng chưa hết phiên (ví dụ 429): trả nguyên cho trình duyệt. */
+class RefreshRejected extends Error {
+  constructor(readonly failure: Captured) {
+    super(`refresh ${failure.status}`);
+  }
+}
+
 function setSession(jar: Jar, session: AuthSession) {
   const refreshExpiry = new Date(session.refreshTokenExpiresAt);
   // access token sống 5 phút, nhưng cookie giữ tới hạn refresh để BFF còn token cũ mà biết phải làm mới
@@ -63,9 +91,10 @@ async function forward(req: NextRequest, path: string, method: string, body: unk
   const headers: Record<string, string> = { accept: "application/json" };
   if (body !== undefined) headers["content-type"] = "application/json";
   if (token) headers.authorization = `Bearer ${token}`;
-  // IP của khách do LB đặt; gateway tin đúng một bước proxy (ewallet.gateway.max-trusted-index)
-  const forwardedFor = req.headers.get("x-forwarded-for");
-  if (forwardedFor) headers["x-forwarded-for"] = forwardedFor;
+  // Ghi đè XFF bằng đúng một IP khách đã kiểm: gateway lấy phần tử ngoài cùng bên phải làm khoá rate limit, nên không
+  // được chép nguyên header client gửi. Next.js tự đặt XFF = IP socket khi request không có header.
+  const ip = clientIp(req.headers.get("x-forwarded-for"), PROXY_HOPS);
+  if (ip) headers["x-forwarded-for"] = ip;
   const traceparent = req.headers.get("traceparent");
   if (traceparent) headers.traceparent = traceparent;
   const userAgent = req.headers.get("user-agent");
@@ -79,17 +108,32 @@ async function forward(req: NextRequest, path: string, method: string, body: unk
 }
 
 /**
- * Làm mới phiên một lần. ponytail: nhiều tab làm mới cùng lúc bằng cùng refresh token thì tab chậm hơn bị coi là
- * dùng lại và mất phiên (OQ-037); cần khoá theo phiên ở BFF khi có nhiều tab thật.
+ * Làm mới phiên. identity coi refresh token dùng lại (reuse-grace PT0S) là bị lộ và thu hồi cả family, nên các request
+ * đồng thời mang cùng refresh token được gom thành một lời gọi (khoá theo SHA-256 của token); mỗi request đợi tự set
+ * cookie mới vào response của mình. Chỉ 401 trả undefined (hết phiên); 5xx/mạng ném Error (502), 4xx khác ném
+ * RefreshRejected để trả nguyên cho trình duyệt — cả hai không xoá phiên (refreshOutcome).
+ * ponytail: single-flight chỉ trong một process; nhiều instance web, hoặc request đến sau khi refresh xong mà vẫn mang
+ * cookie cũ (nhiều tab), vẫn mất phiên — thuộc OQ-037 (cần grace ở identity hoặc khoá dùng chung như Redis).
  */
 async function refresh(req: NextRequest, jar: Jar): Promise<string | undefined> {
   const refreshToken = jar.get(REFRESH_COOKIE)?.value;
   if (!refreshToken) return undefined;
-  const res = await forward(req, "auth/refresh", "POST", { refreshToken });
-  if (!res.ok) return undefined;
-  const session = (await res.json()) as AuthSession;
-  setSession(jar, session);
-  return session.accessToken;
+  const key = createHash("sha256").update(refreshToken).digest("hex");
+  // Lời gọi chung dùng IP/User-Agent của request đến trước; mọi request cùng refresh token là cùng một trình duyệt.
+  // Kết quả chia cho nhiều request nên đọc body một lần thành dữ liệu, không chia Response.
+  const result = await singleFlight(key, async (): Promise<AuthSession | Captured | undefined> => {
+    const res = await forward(req, "auth/refresh", "POST", { refreshToken });
+    switch (refreshOutcome(res.status)) {
+      case "session": return (await res.json()) as AuthSession;
+      case "expired": return undefined;
+      case "relay": return capture(res);
+      default: throw new Error(`refresh ${res.status}`);
+    }
+  });
+  if (!result) return undefined;
+  if ("status" in result) throw new RefreshRejected(result);
+  setSession(jar, result);
+  return result.accessToken;
 }
 
 async function handle(req: NextRequest, context: { params: Promise<{ path: string[] }> }) {
@@ -118,14 +162,15 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
 
   let token = rule.auth ? jar.get(ACCESS_COOKIE)?.value : undefined;
-  if (rule.auth && !token) token = await refresh(req, jar);
-  if (rule.auth && !token) {
-    clearSession(jar);
-    return problem(401, "UNAUTHENTICATED");
-  }
-
   let res: Response;
   try {
+    if (rule.auth && !token) {
+      token = await refresh(req, jar);
+      if (!token) {
+        clearSession(jar);
+        return problem(401, "UNAUTHENTICATED");
+      }
+    }
     res = await forward(req, path, req.method, body, token);
     if (rule.auth && res.status === 401) {
       const code = (await res.clone().json().catch(() => ({}))).code;
@@ -135,8 +180,11 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
         if (token) res = await forward(req, path, req.method, body, token);
       }
     }
-  } catch {
-    return problem(502, "INTERNAL_ERROR");
+  } catch (e) {
+    // FR-28: đăng xuất luôn xoá cookie ở trình duyệt, kể cả khi gateway lỗi; trang Tài khoản báo lỗi vì phiên phía
+    // server có thể chưa thu hồi.
+    if (path === "auth/logout") clearSession(jar);
+    return e instanceof RefreshRejected ? toResponse(e.failure) : problem(502, "INTERNAL_ERROR");
   }
 
   if (path === "auth/logout") clearSession(jar);
@@ -149,13 +197,7 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
     return NextResponse.json({ ok: true }, { status: res.status });
   }
 
-  const headers = new Headers();
-  const contentType = res.headers.get("content-type");
-  if (contentType) headers.set("content-type", contentType);
-  const retryAfter = res.headers.get("retry-after");
-  if (retryAfter) headers.set("retry-after", retryAfter);
-  const text = res.status === 204 ? null : await res.text();
-  return new NextResponse(text, { status: res.status, headers });
+  return toResponse(await capture(res));
 }
 
 export { handle as GET, handle as POST, handle as DELETE };
