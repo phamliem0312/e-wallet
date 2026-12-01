@@ -25,7 +25,10 @@ Ràng buộc: máy chưa có `gh` CLI và GitHub MCP không kết nối được
 
 Điều phối bằng skill `/deliver` trong phiên chính (subagent không gọi được subagent). Mỗi lần gọi làm một hạng mục trong `docs/backlog.md`; `scripts/run-pipeline.ps1` gọi lặp lại ở chế độ headless. Sáu subagent trong `.claude/agents/` tách vai trò: người viết (spec-author, implementer, test-engineer) khác người soát (doc-reviewer, code-reviewer); git-manager giữ quy ước nhánh.
 
-Hàng rào: allowlist/deny trong `.claude/settings.json` và hook `.claude/hooks/guard.mjs` chặn force push, ghi đè/xoá `main`, `reset --hard`, `clean -f`, `--no-verify`, đổi remote, commit trực tiếp trên `main`.
+Hàng rào: **hàng rào thật duy nhất là branch protection của `main` trên GitHub** (cấm force push, cấm xoá; chủ dự án phải tự bật trong Settings → Branches, agent không bật được). Allowlist/deny trong `.claude/settings.json` và hook `.claude/hooks/guard.mjs` chỉ là **lớp nhắc nhở** để agent không lỡ tay:
+- Hook soát chuỗi lệnh bằng regex: chặn force push (kể cả cụm cờ ngắn có `f`, refspec `+`), `--mirror`, `--prune`, ghi đè/xoá `main`, `reset --hard`, `clean -f`, `--no-verify`/`commit -n`, `core.hooksPath`, đổi remote hoặc `git config remote.*`/`url.*`, commit khi đang ở `main` hoặc không xác định được nhánh. Input JSON hỏng thì chặn. Lệnh viết vòng (biến shell, alias, script, `git -C`) vẫn lọt.
+- Hook chạy bằng `node`; máy không có `node` thì lệnh hook lỗi và Claude Code **cho qua** lệnh.
+- Allowlist chỉ là danh sách lệnh không phải hỏi; quy tắc Bash theo tiền tố/wildcard dễ bị viết vòng (tài liệu Claude Code nói rõ không phải ranh giới bảo mật). Ở chế độ headless, lệnh ngoài allowlist bị từ chối.
 
 ## Hệ quả
 - **Tích cực:** `main` chỉ nhận phần đã qua cổng; review độc lập; lịch sử có merge commit theo từng hạng mục; chạy được không người trông.
@@ -38,3 +41,9 @@ Hàng rào: allowlist/deny trong `.claude/settings.json` và hook `.claude/hooks
   - Có `gh` hoặc GitHub MCP → chuyển sang Pull Request (git-manager mở PR, code-reviewer comment lên PR), có CI chạy trên PR.
   - Có môi trường staging/release thật → xem lại nhu cầu nhánh release.
   - Đội có thêm người → bắt buộc người duyệt cho thay đổi tiền.
+
+## Lịch sử thay đổi
+| Ngày | Thay đổi |
+|---|---|
+| 2026-11-10 | Tạo, Accepted. |
+| 2026-12-01 | Sửa theo review: nói rõ hook và allowlist chỉ là lớp nhắc nhở, hàng rào thật là branch protection trên GitHub; hook cho qua khi không có `node`. Siết allowlist (bỏ `node`/`npm`/`npx`/`docker`/`python` trần, giới hạn Read/Edit trong repo), hook chặn thêm `--mirror`, `--prune`, cụm cờ `-f`, `commit -n`, `core.hooksPath`, `git config remote.*`, và chặn khi input hỏng. |

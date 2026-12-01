@@ -51,7 +51,7 @@ git-manager start → spec-author (tài liệu thiếu) → doc-reviewer [cổng
 
 - Agent ở `.claude/agents/`. Người viết (spec-author, implementer, test-engineer) không tự duyệt; người soát (doc-reviewer, code-reviewer) chỉ đọc. Chỉ phiên chính và git-manager commit.
 - Chạy không người trông (lần đầu phải chạy `claude` tương tác ở gốc repo và chấp nhận hộp trust, nếu không chế độ headless bỏ qua allowlist): `powershell -File scripts/run-pipeline.ps1` (mỗi vòng một phiên mới, dừng khi `BLOCKED`/`COMPLETE`, log ở `.pipeline-logs/`). Không mở phiên khác ghi vào repo khi luồng đang chạy.
-- Hàng rào: allowlist/deny trong `.claude/settings.json`, hook `.claude/hooks/guard.mjs` (tự kiểm: `node .claude/hooks/guard.mjs --self-test`).
+- Hàng rào thật duy nhất: branch protection của `main` trên GitHub (chủ dự án phải bật). Allowlist/deny trong `.claude/settings.json` và hook `.claude/hooks/guard.mjs` chỉ là lớp nhắc nhở, viết vòng là lọt, không có `node` thì hook cho qua (tự kiểm: `node .claude/hooks/guard.mjs --self-test`). Headless: lệnh ngoài allowlist bị từ chối.
 
 ## Quy tắc không được vi phạm
 
