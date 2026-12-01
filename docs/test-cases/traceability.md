@@ -1,6 +1,6 @@
 # Ma trận truy vết yêu cầu → test case
 
-- Cập nhật: 2026-11-10; 2026-12-01 (F-ACC-01: TC-ACC-037, 038, TC-ACC-076 h–k theo SRS v0.6)
+- Cập nhật: 2026-11-10; 2026-12-01 (F-ACC-01: TC-ACC-037, 038, 039, TC-ACC-076 h–k theo SRS v0.7; trạng thái tự động hoá theo code commit b10aba8)
 - Phạm vi hiện có: F-PAY-03, F-ACC-01
 
 Trạng thái phủ: ✅ đã phủ · ⚠️ phủ một phần · ⏸️ bị chặn · ❌ chưa phủ
@@ -94,7 +94,7 @@ Mọi AC-01..42 đều có ít nhất một TC (cột "AC" trong từng test cas
 | FR-ID-05 | FR-15..23, 38, 39, BR-04, 05, 07 | TC-ACC-005, 040..049, 070, 071, 086 | ⚠️ 2FA mỗi lần đăng nhập chờ OQ-030 |
 | FR-ID-06 | FR-32..37, BR-08, 11 | TC-ACC-037, 038, 060..063, 065..068, 088 | ⚠️ khuôn mặt chờ OQ-028 |
 | NFR-S-02 | FR-27, 29, 30 | TC-ACC-053, 085, 089, 093 | ✅ |
-| NFR-S-03 | FR-11, 13, 17, 43, BR-07 | TC-ACC-033, 035, 042, 043, 080, 091 | ✅ (giá trị chờ OQ-036) |
+| NFR-S-03 | FR-11, 13, 17, 43, BR-07 | TC-ACC-033, 035, 039, 042, 043, 080, 091 | ✅ (giá trị chờ OQ-036; lần đúng đồng thời chờ OQ-054) |
 | NFR-L-03 | FR-04, 23, 40 | TC-ACC-022, 023, 040, 072 | ✅ |
 
 ### Chi tiết theo SRS
@@ -105,7 +105,7 @@ Mọi AC-01..42 đều có ít nhất một TC (cột "AC" trong từng test cas
 | FR-06 | 010 | INTEGRATION | ✅ |
 | FR-08 | 025 | API | ✅ |
 | FR-09..FR-14 | 006, 030..036, 075, 076 | UNIT, API | ✅ (FR-12 giả định, OQ-053) |
-| FR-15..FR-23 | 040..049 | API | ✅ |
+| FR-15..FR-23 | 039, 040..049 | INTEGRATION, API | ✅ (FR-17 đồng thời: giả định, OQ-054) |
 | FR-24..FR-28 | 050..054, 012 | API, INTEGRATION | ⚠️ FR-26 chờ OQ-037 |
 | FR-29, FR-30 | 085, 089 | E2E | ✅ (chạy được khi có web) |
 | FR-31 | 055 | API | ✅ |
@@ -117,7 +117,7 @@ Mọi AC-01..42 đều có ít nhất một TC (cột "AC" trong từng test cas
 | BR-01..BR-03 | 001..003 | UNIT | ✅ |
 | BR-04 | 005, 045 | UNIT, API | ⚠️ OQ-032 |
 | BR-05, BR-06 | 048, 023, 024, 062 | API | ✅ |
-| BR-07, BR-08 | 042, 043, 061, 063 | API | ✅ |
+| BR-07, BR-08 | 039, 042, 043, 061, 063 | INTEGRATION, API | ✅ |
 | BR-09 | 046, 092 | API, NFR | ✅ |
 | BR-10 | 010, 066 | INTEGRATION, API | ✅ |
 | BR-11 | 037, 038 | API | ✅ |
@@ -134,5 +134,6 @@ Mọi AC-01..42 đều có ít nhất một TC (cột "AC" trong từng test cas
 Mọi AC-01..56 đều có ít nhất một TC (AC-54: TC-ACC-075; AC-55: TC-ACC-037; AC-56: TC-ACC-038). AC bị chặn hoặc chặn một phần: AC-08 (OQ-024), AC-41, AC-43 (OQ-028), AC-51 (TQ1).
 
 ### Tổng hợp
-- Mục SRS trong phạm vi (SRS v0.6): 43 FR + 11 BR + 15 ST + 9 EV + 7 NFR = 85, tất cả có TC.
-- 66 TC: UNIT 6 · INTEGRATION 3 · API 47 · E2E 5 · NFR 5. Bị chặn toàn bộ: 1 (TC-ACC-011); chặn một phần: 3 (TC-ACC-004, 065, 067).
+- Mục SRS trong phạm vi (SRS v0.7): 43 FR + 11 BR + 15 ST + 9 EV + 7 NFR = 85, tất cả có TC.
+- 67 TC: UNIT 6 · INTEGRATION 4 · API 47 · E2E 5 · NFR 5. Bị chặn toàn bộ: 1 (TC-ACC-011); chặn một phần: 3 (TC-ACC-004, 065, 067).
+- Tự động hoá (2026-12-01): đã có test gắn ID cho mọi TC UNIT, INTEGRATION (trừ TC-ACC-011 BLOCKED), API và NFR TC-ACC-092; chưa có cho E2E TC-ACC-085..089 và NFR TC-ACC-090, 091, 093, 094. Chi tiết ở mục "Trạng thái tự động hoá" của file test case.

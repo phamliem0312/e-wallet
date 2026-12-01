@@ -1,6 +1,6 @@
 # Thiết kế chi tiết hệ thống EWallet — Giai đoạn 1 (Microservices)
 
-- Trạng thái: Draft v0.4 — microservices ([ADR-0001](../adr/0001-microservices.md)); đã review, các thay đổi ở mục 15
+- Trạng thái: Draft v0.5 — microservices ([ADR-0001](../adr/0001-microservices.md)); đã review, các thay đổi ở mục 15
 - Ngày: 2026-11-04
 - Đầu vào: [requirements.md v0.2](../requirements.md)
 - Tài liệu đi kèm: [Data model](2026-11-04-ewallet-data-model.md) · [API, event & provider interface](2026-11-04-ewallet-api.md)
@@ -349,6 +349,7 @@ DDL chi tiết xem [2026-11-04-ewallet-data-model.md](2026-11-04-ewallet-data-mo
 ## 10. Bảo mật
 
 - **Biên ngoài:** WAF → `api-gateway` xác thực JWT (JWKS của `identity`), rate limit; `admin-gateway` chỉ nhận traffic từ `cms` trong VPN; callback đi ingress riêng có mTLS và allowlist, thẳng vào `bank-gateway`.
+- **IP khách và `X-Forwarded-For` `[Giả định topology]`:** rate limit theo IP (F-ACC-01.FR-43) chỉ đúng khi cả ba điều sau đúng. (1) Trước `web` có đúng `TRUSTED_PROXY_HOPS` lớp proxy tin cậy (mặc định 1 load balancer; có thêm CDN/WAF nối IP thì tăng cho bằng số lớp), mỗi lớp **nối thêm** IP bên kết nối tới nó vào cuối XFF. (2) `web` không nhận kết nối trực tiếp từ Internet. (3) Chỉ `web` gọi được `api-gateway` (AuthorizationPolicy/network policy). `web` lấy phần tử thứ `TRUSTED_PROXY_HOPS` tính từ phải và **ghi đè** XFF gửi gateway bằng giá trị đó (không hợp lệ hoặc không đủ phần tử thì không gửi); gateway lấy phần tử ngoài cùng bên phải làm khoá rate limit. Đặt thiếu số lớp thì client giả được IP; đặt thừa thì mọi khách chung một khoá. Chi tiết: `source-code/frontend/apps/web/README.md`.
 - **Bên trong (zero trust):**
   - Service mesh mTLS cho mọi kết nối pod–pod.
   - **AuthorizationPolicy** của mesh liệt kê service nào được gọi service nào. Ví dụ `ledger` chỉ nhận từ `payment`, `wallet`, `recon`; `bank-gateway /transfers` chỉ nhận từ `payment`.
@@ -482,3 +483,4 @@ Câu hỏi mở được theo dõi ở [open-questions.md](../open-questions.md)
 | | 🟠 Event có `aggregateversion`; tier lưu theo `customerId`; AML giám sát giao dịch; consent; CCCD hết hạn; step-up `FACE`; void lệnh chưa từng tới ngân hàng; quy ước response sau khi tạo order; `kyc` nghe `WalletClosed` |
 | | 🟡 Kiểm `fee < amount`; trả `BANK_UNAVAILABLE` ở preview; rủi ro R6–R8 |
 | v0.4 (2026-12-01) | 🔴 6.3: `verifyChallenge` gửi `customerId` của lệnh (và `payload` thay cho `payloadHash`, khớp hợp đồng); `identity` kiểm chủ challenge trước mọi kiểm tra khác. Nguồn: review tài liệu F-ACC-01, SRS F-ACC-01.FR-42 v0.6, `identity/internal.yaml` 0.2.0 |
+| v0.5 (2026-12-01) | 🟠 §10: ghi giả định topology cho `X-Forwarded-For` (`TRUSTED_PROXY_HOPS` lớp proxy nối thêm IP; `web` không nhận kết nối trực tiếp; chỉ `web` gọi được `api-gateway`), khớp code BFF `web` (commit b10aba8) |

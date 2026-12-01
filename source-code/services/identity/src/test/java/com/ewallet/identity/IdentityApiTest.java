@@ -634,7 +634,7 @@ class IdentityApiTest {
     }
 
     @Test
-    @DisplayName("TC-ACC-042 (đồng thời): N mật khẩu sai cùng một mật khẩu đúng không kiểm mật khẩu quá ngưỡng")
+    @DisplayName("TC-ACC-039: N mật khẩu sai cùng một mật khẩu đúng không kiểm mật khẩu quá ngưỡng")
     void concurrentWrongPasswordsCannotExceedLockout() throws Exception {
         String phone = newPhone();
         register(phone, "dev-1");
@@ -655,7 +655,7 @@ class IdentityApiTest {
     }
 
     @Test
-    @DisplayName("TC-ACC-042 (đồng thời): mật khẩu đúng chỉ gỡ khoá nó tự đặt, không gỡ khoá do lần sai đồng thời đặt")
+    @DisplayName("TC-ACC-039: mật khẩu đúng chỉ gỡ khoá nó tự đặt, không gỡ khoá do lần sai đồng thời đặt")
     void correctPasswordKeepsLockSetByConcurrentFailures() {
         String phone = newPhone();
         register(phone, "dev-1");
