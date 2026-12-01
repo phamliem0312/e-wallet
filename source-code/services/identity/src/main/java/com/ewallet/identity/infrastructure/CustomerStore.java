@@ -59,18 +59,30 @@ public class CustomerStore {
                 .query(CREDENTIAL).single();
     }
 
-    /** Cộng bộ đếm nguyên tử; khoá khi đạt ngưỡng. Không cộng khi đang khoá (FR-17). */
-    public Credential recordFailure(UUID customerId, Instant now, int maxFailures, Duration lockDuration) {
-        jdbc.sql("update identity.credential set failed_count = failed_count + 1, "
-                        + "locked_until = case when failed_count + 1 >= ? then ? else locked_until end "
-                        + "where customer_id = ? and (locked_until is null or locked_until <= ?)")
-                .params(maxFailures, ts(now.plus(lockDuration)), customerId, ts(now)).update();
-        return credential(customerId);
+    /**
+     * Giữ một lượt kiểm mật khẩu, nguyên tử, trước khi chạy Argon2 (FR-17, BR-07): lượt được tính là một lần sai ngay
+     * từ đầu, khoá đặt khi đạt ngưỡng; khoá đã hết hạn thì đếm lại từ 1. Nhiều yêu cầu đồng thời không thể cùng được
+     * kiểm quá ngưỡng. Không giữ khoá dòng trong lúc băm.
+     * @return bộ đếm sau khi giữ lượt ({@code lockedUntil} khác null = chính lượt này đặt khoá); rỗng nếu đang khoá
+     */
+    public Optional<Credential> reserveAttempt(UUID customerId, Instant now, int maxFailures, Duration lockDuration) {
+        return jdbc.sql("update identity.credential set "
+                        + "failed_count = case when locked_until <= :now then 1 else failed_count + 1 end, "
+                        + "locked_until = case when (case when locked_until <= :now then 1 else failed_count + 1 end) "
+                        + ">= :max then :lockUntil else null end "
+                        + "where customer_id = :id and (locked_until is null or locked_until <= :now) returning *")
+                .param("now", ts(now)).param("max", maxFailures).param("lockUntil", ts(now.plus(lockDuration)))
+                .param("id", customerId).query(CREDENTIAL).optional();
     }
 
-    public void resetFailures(UUID customerId) {
-        jdbc.sql("update identity.credential set failed_count = 0, locked_until = null "
-                + "where customer_id = ? and (failed_count <> 0 or locked_until is not null)").param(customerId).update();
+    /**
+     * Mật khẩu đúng cho lượt {@code reserved}: bỏ các lần sai tính tới lượt đó (gồm chính nó), gỡ khoá chỉ khi chính
+     * lượt đó đặt khoá. Lần sai đồng thời giữ lượt sau nó vẫn được tính, khoá do chúng đặt vẫn giữ.
+     */
+    public void passwordAccepted(UUID customerId, Credential reserved) {
+        jdbc.sql("update identity.credential set failed_count = greatest(failed_count - ?, 0), "
+                        + "locked_until = case when ? then null else locked_until end where customer_id = ?")
+                .params(reserved.failedCount(), reserved.lockedUntil() != null, customerId).update();
     }
 
     public void updatePassword(UUID customerId, String passwordHash, Instant now) {

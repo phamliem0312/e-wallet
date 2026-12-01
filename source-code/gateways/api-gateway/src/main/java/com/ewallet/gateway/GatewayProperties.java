@@ -8,5 +8,6 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record GatewayProperties(String identityUri, String issuer, long maxRequestBytes, int maxTrustedIndex,
         RateLimit rateLimit) {
 
-    public record RateLimit(int limit, Duration window) {}
+    /** {@code timeout}: thời gian chờ Redis tối đa cho một request, quá thì cho qua (fail-open). */
+    public record RateLimit(int limit, Duration window, Duration timeout) {}
 }

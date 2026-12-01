@@ -23,8 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class InternalController {
 
-    record VerifyChallengeRequest(@Pattern(regexp = AuthController.OTP) String otp, @NotNull JsonNode payload,
-            @NotBlank @Size(max = 64) String consumerRef) {}
+    record VerifyChallengeRequest(@NotNull UUID customerId, @Pattern(regexp = AuthController.OTP) String otp,
+            @NotNull JsonNode payload, @NotBlank @Size(max = 64) String consumerRef) {}
 
     private final ChallengeService challenges;
     private final IdentityKeys keys;
@@ -38,7 +38,8 @@ class InternalController {
     Map<String, String> verifyChallenge(@PathVariable UUID challengeId,
             @Valid @RequestBody VerifyChallengeRequest body) {
         return Map.of("factor",
-                challenges.verifyForConsumer(challengeId, body.otp(), body.payload(), body.consumerRef()));
+                challenges.verifyForConsumer(challengeId, body.customerId(), body.otp(), body.payload(),
+                        body.consumerRef()));
     }
 
     /** Khoá công khai để gateway và các service khác kiểm JWT của khách (design §10). */

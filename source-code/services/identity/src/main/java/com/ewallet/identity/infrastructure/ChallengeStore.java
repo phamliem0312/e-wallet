@@ -71,18 +71,38 @@ public class ChallengeStore {
                 .map(OptionalInt::of).orElseGet(OptionalInt::empty);
     }
 
-    /** Chốt challenge đã dùng. {@code consumerRef} null với mục đích không phải giao dịch. Chỉ một bên thắng. */
-    public boolean consume(UUID id, String consumerRef, Instant now) {
-        return jdbc.sql("update identity.otp_challenge set consumed_at = ?, consumer_ref = ? where id = ? "
+    /** Chốt challenge đã dùng (mục đích không phải giao dịch). Chỉ một bên thắng. */
+    public boolean consume(UUID id, Instant now) {
+        return jdbc.sql("update identity.otp_challenge set consumed_at = ? where id = ? "
                         + "and consumed_at is null and superseded_at is null and expires_at > ?")
-                .params(ts(now), consumerRef, id, ts(now)).update() == 1;
+                .params(ts(now), id, ts(now)).update() == 1;
+    }
+
+    /** Challenge giao dịch của đúng chủ (FR-42 bước 0); rỗng nếu không tồn tại, không phải giao dịch, hoặc chủ khác. */
+    public Optional<Challenge> findTransaction(UUID id, UUID customerId) {
+        return jdbc.sql("select * from identity.otp_challenge where id = ? and customer_id = ? "
+                + "and purpose in ('P2P','WITHDRAW')").params(id, customerId).query(CHALLENGE).optional();
+    }
+
+    /** Chốt challenge OTP giao dịch cho một lệnh (FR-42 bước 2). Chỉ một bên thắng. */
+    public boolean claim(UUID id, UUID customerId, String consumerRef, Instant now) {
+        return jdbc.sql("update identity.otp_challenge set consumed_at = ?, consumer_ref = ? where id = ? "
+                        + "and customer_id = ? and consumed_at is null and superseded_at is null and expires_at > ?")
+                .params(ts(now), consumerRef, id, customerId, ts(now)).update() == 1;
     }
 
     /** Challenge FACE đã đạt (consumed_at do F-ACC-02 đặt): gắn với đúng một lệnh (FR-42). */
-    public boolean claimVerifiedFace(UUID id, String consumerRef, Instant now) {
-        return jdbc.sql("update identity.otp_challenge set consumer_ref = ? where id = ? and factor = 'FACE' "
-                        + "and consumed_at is not null and consumer_ref is null and expires_at > ?")
-                .params(consumerRef, id, ts(now)).update() == 1;
+    public boolean claimVerifiedFace(UUID id, UUID customerId, String consumerRef, Instant now) {
+        return jdbc.sql("update identity.otp_challenge set consumer_ref = ? where id = ? and customer_id = ? "
+                        + "and factor = 'FACE' and consumed_at is not null and consumer_ref is null and expires_at > ?")
+                .params(consumerRef, id, customerId, ts(now)).update() == 1;
+    }
+
+    /** Vô hiệu challenge thật còn sống cùng mục đích và SĐT khi cấp challenge giả (BR-11 d). */
+    public void supersedeByPhone(String purpose, String phone, Instant now) {
+        jdbc.sql("update identity.otp_challenge set superseded_at = ? where purpose = ? and phone = ? "
+                        + "and payload_hash is null and consumed_at is null and superseded_at is null")
+                .params(ts(now), purpose, phone).update();
     }
 
     /** Có challenge FACE đã đạt, còn hạn, cho đúng nội dung này không (FR-35: khuôn mặt trước, OTP sau). */
