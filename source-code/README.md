@@ -93,4 +93,4 @@ node scripts/e2e-m1.mjs        # từ thư mục source-code, khi cả ba đang 
 
 ## Chưa làm trong M1 (theo design §12.4)
 
-`platform-bom` riêng (hiện dùng BOM Spring Boot trong `buildSrc`), phần còn lại của observability (log JSON, `traceparent` vào event, exporter OTLP), sinh client từ OpenAPI, `frontend/`, Helm, CI, mesh. Serializer Schema Registry cho event: hiện gửi JSON thường, Schema Registry mới chỉ có trong compose.
+`platform-bom` riêng (hiện dùng BOM Spring Boot trong `buildSrc`), phần còn lại của observability (log JSON, `traceparent` vào event, exporter OTLP), sinh client từ OpenAPI, `frontend/`, Helm, mesh. CI mới ở mức tối thiểu (`.github/workflows/ci.yml`: build + test backend, lint OpenAPI, lint + build web; chưa có e2e, chưa deploy). Serializer Schema Registry cho event: hiện gửi JSON thường, Schema Registry mới chỉ có trong compose.
