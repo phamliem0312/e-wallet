@@ -15,6 +15,8 @@ Ghi theo thứ tự thời gian, mục mới nhất ở trên cùng. Mỗi phầ
 - `actionlint`: không có lỗi.
 - `gradlew` thử trong `eclipse-temurin:21-jdk` vẫn lỗi chứng chỉ TLS khi tải Gradle trên mạng này, nên CI gọi `gradle` trực tiếp; wrapper vẫn chưa được chạy thử.
 
+**Chưa push được:** GitHub từ chối vì Personal Access Token đang dùng không có quyền `workflow` (bắt buộc khi thêm hoặc sửa file trong `.github/workflows/`). Commit nằm ở local; workflow chưa chạy lần nào trên GitHub.
+
 **Chưa làm:** CI chưa chạy e2e (`scripts/e2e-m1.mjs`), chưa kiểm JSON Schema event và thay đổi phá tương thích hợp đồng, chưa deploy. Chưa bật branch protection (cấu hình trên GitHub, chủ dự án quyết).
 
 ---
