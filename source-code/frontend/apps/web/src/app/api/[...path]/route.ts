@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import { clientIp, trustedHops } from "@/lib/client-ip";
+import { singleFlight } from "@/lib/single-flight";
 import {
   ACCESS_COOKIE,
   AuthSession,
@@ -15,6 +18,8 @@ import {
  * (hợp đồng contracts/openapi/identity/public.yaml). Token không bao giờ đi về trình duyệt.
  */
 const GATEWAY = process.env.GATEWAY_URL ?? "http://localhost:8080";
+/** Topology giả định ghi ở README (mục X-Forwarded-For). */
+const PROXY_HOPS = trustedHops(process.env.TRUSTED_PROXY_HOPS);
 
 type Rule = { method: string; auth: boolean; session?: boolean; device?: boolean };
 
@@ -63,9 +68,10 @@ async function forward(req: NextRequest, path: string, method: string, body: unk
   const headers: Record<string, string> = { accept: "application/json" };
   if (body !== undefined) headers["content-type"] = "application/json";
   if (token) headers.authorization = `Bearer ${token}`;
-  // IP của khách do LB đặt; gateway tin đúng một bước proxy (ewallet.gateway.max-trusted-index)
-  const forwardedFor = req.headers.get("x-forwarded-for");
-  if (forwardedFor) headers["x-forwarded-for"] = forwardedFor;
+  // Ghi đè XFF bằng đúng một IP khách đã kiểm: gateway lấy phần tử ngoài cùng bên phải làm khoá rate limit, nên không
+  // được chép nguyên header client gửi. Next.js tự đặt XFF = IP socket khi request không có header.
+  const ip = clientIp(req.headers.get("x-forwarded-for"), PROXY_HOPS);
+  if (ip) headers["x-forwarded-for"] = ip;
   const traceparent = req.headers.get("traceparent");
   if (traceparent) headers.traceparent = traceparent;
   const userAgent = req.headers.get("user-agent");
@@ -79,15 +85,23 @@ async function forward(req: NextRequest, path: string, method: string, body: unk
 }
 
 /**
- * Làm mới phiên một lần. ponytail: nhiều tab làm mới cùng lúc bằng cùng refresh token thì tab chậm hơn bị coi là
- * dùng lại và mất phiên (OQ-037); cần khoá theo phiên ở BFF khi có nhiều tab thật.
+ * Làm mới phiên. identity coi refresh token dùng lại (reuse-grace PT0S) là bị lộ và thu hồi cả family, nên các request
+ * đồng thời mang cùng refresh token được gom thành một lời gọi (khoá theo SHA-256 của token); mỗi request đợi tự set
+ * cookie mới vào response của mình. Lỗi 5xx/mạng ném ra để handler trả 502, không xoá phiên.
+ * ponytail: single-flight chỉ trong một process; nhiều instance web, hoặc request đến sau khi refresh xong mà vẫn mang
+ * cookie cũ (nhiều tab), vẫn mất phiên — thuộc OQ-037 (cần grace ở identity hoặc khoá dùng chung như Redis).
  */
 async function refresh(req: NextRequest, jar: Jar): Promise<string | undefined> {
   const refreshToken = jar.get(REFRESH_COOKIE)?.value;
   if (!refreshToken) return undefined;
-  const res = await forward(req, "auth/refresh", "POST", { refreshToken });
-  if (!res.ok) return undefined;
-  const session = (await res.json()) as AuthSession;
+  const key = createHash("sha256").update(refreshToken).digest("hex");
+  // Lời gọi chung dùng IP/User-Agent của request đến trước; mọi request cùng refresh token là cùng một trình duyệt.
+  const session = await singleFlight(key, async () => {
+    const res = await forward(req, "auth/refresh", "POST", { refreshToken });
+    if (res.status >= 500) throw new Error(`refresh ${res.status}`);
+    return res.ok ? ((await res.json()) as AuthSession) : undefined;
+  });
+  if (!session) return undefined;
   setSession(jar, session);
   return session.accessToken;
 }
@@ -118,14 +132,15 @@ async function handle(req: NextRequest, context: { params: Promise<{ path: strin
   }
 
   let token = rule.auth ? jar.get(ACCESS_COOKIE)?.value : undefined;
-  if (rule.auth && !token) token = await refresh(req, jar);
-  if (rule.auth && !token) {
-    clearSession(jar);
-    return problem(401, "UNAUTHENTICATED");
-  }
-
   let res: Response;
   try {
+    if (rule.auth && !token) {
+      token = await refresh(req, jar);
+      if (!token) {
+        clearSession(jar);
+        return problem(401, "UNAUTHENTICATED");
+      }
+    }
     res = await forward(req, path, req.method, body, token);
     if (rule.auth && res.status === 401) {
       const code = (await res.clone().json().catch(() => ({}))).code;

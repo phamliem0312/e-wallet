@@ -27,10 +27,10 @@ export default function SecurityPage() {
 
   const load = useCallback(async () => {
     setProblem(undefined);
-    const [d, c] = await Promise.all([
-      api<{ items: Device[] }>("me/devices"),
-      api<{ items: Consent[] }>("me/consents"),
-    ]);
+    // Tuần tự, không song song: nếu request đầu làm mới phiên thì request sau mang cookie mới, không dùng lại refresh
+    // token cũ (identity thu hồi cả family khi dùng lại).
+    const d = await api<{ items: Device[] }>("me/devices");
+    const c = await api<{ items: Consent[] }>("me/consents");
     for (const r of [d, c]) {
       if (!r.ok && (r.problem.code === "UNAUTHENTICATED" || r.problem.code === "TOKEN_EXPIRED")) {
         return router.replace("/login?expired=1&next=/account/security");

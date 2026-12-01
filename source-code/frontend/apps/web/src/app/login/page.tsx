@@ -6,11 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 import { Alert, AuthCard, ChallengeView, Field, OtpField, SubmitButton, useSecondsUntil } from "@/components/ui";
 import { api, Problem } from "@/lib/api";
 import { normalizePhone, otpExhausted, otpMessage, problemMessage, t } from "@/lib/messages";
-
-/** Chỉ chuyển tiếp tới đường dẫn nội bộ, tránh open redirect qua ?next=. */
-function safeNext(next: string | null): string {
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/account";
-}
+import { safeNext } from "@/lib/safe-next";
 
 /**
  * UI F-ACC-01.S-03 (Đăng nhập) và S-04 (Xác minh thiết bị mới) trên cùng một route: mật khẩu chỉ nằm trong state của
@@ -19,7 +15,7 @@ function safeNext(next: string | null): string {
 function LoginFlow() {
   const router = useRouter();
   const params = useSearchParams();
-  const next = safeNext(params.get("next"));
+  const goNext = () => router.replace(safeNext(params.get("next"), window.location.origin));
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [phoneError, setPhoneError] = useState<string>();
@@ -44,7 +40,7 @@ function LoginFlow() {
     const res = await api("auth/login", { body: { phone: normalized, password } });
     setPending(false);
     if (res.ok) {
-      router.replace(next);
+      goNext();
       return true;
     }
     const p = res.problem;
@@ -70,7 +66,7 @@ function LoginFlow() {
     setPending(false);
     if (res.ok) {
       setPassword("");
-      return router.replace(next);
+      return goNext();
     }
     if (res.problem.code === "CHALLENGE_INVALID") {
       setOtp("");

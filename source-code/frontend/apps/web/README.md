@@ -1,36 +1,39 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# web — BFF Next.js cho khách hàng
 
-## Getting Started
-
-First, run the development server:
+Trình duyệt chỉ gọi `/api/*` của web; `src/app/api/[...path]/route.ts` chuyển tiếp tới api-gateway và giữ token trong
+cookie httpOnly.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm ci
+npm run dev     # http://localhost:3000, cần gateway ở GATEWAY_URL (mặc định http://localhost:8080)
+npm test        # node --test cho logic thuần trong src/lib (Node 22, type stripping, không cần dependency)
+npm run lint
+npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Biến môi trường
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `GATEWAY_URL` | `http://localhost:8080` | Địa chỉ api-gateway |
+| `COOKIE_SECURE` | `true` khi `NODE_ENV=production` | Cờ `Secure` của cookie |
+| `TRUSTED_PROXY_HOPS` | `1` | Số proxy tin cậy đứng trước web, mỗi proxy nối thêm một IP vào `X-Forwarded-For` |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## X-Forwarded-For (giả định topology)
 
-## Learn More
+[Giả định] Trước web có đúng một load balancer tin cậy (`TRUSTED_PROXY_HOPS=1`); LB **nối thêm** IP của bên kết nối tới
+nó vào cuối `X-Forwarded-For` và web không nhận kết nối trực tiếp từ Internet. Gateway lấy phần tử ngoài cùng bên phải
+của XFF làm khoá rate limit, nên BFF không chép header của client mà:
 
-To learn more about Next.js, take a look at the following resources:
+- lấy phần tử thứ `TRUSTED_PROXY_HOPS` tính từ phải (các phần tử bên trái do client tự đặt);
+- **ghi đè** XFF gửi gateway bằng đúng giá trị đó nếu là địa chỉ IP hợp lệ;
+- không đủ phần tử, không hợp lệ, hoặc `TRUSTED_PROXY_HOPS=0` thì không gửi XFF (gateway thấy IP của web).
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Có thêm CDN/WAF nối IP trước LB thì tăng `TRUSTED_PROXY_HOPS` cho bằng số lớp. Chạy local không có LB: Next.js tự đặt
+XFF bằng IP socket khi request không có header, nên mặc định `1` vẫn đúng (script `scripts/e2e-m1.mjs` gửi một IP giả
+lập như LB). Đặt sai số lớp thì hoặc client giả được IP (đặt thiếu), hoặc mọi khách chung một khoá rate limit (đặt thừa).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Làm mới phiên
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Các request đồng thời cùng refresh token trong một process được gom thành một lần gọi `auth/refresh`; trang gọi nhiều
+API cần phiên thì gọi tuần tự. Nhiều instance web hoặc nhiều tab vẫn có thể mất phiên (OQ-037).
