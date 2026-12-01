@@ -476,7 +476,7 @@ erDiagram
 | # | Truy vấn | Ai / khi nào | Tần suất (giả định) | Index |
 |---|---|---|---|---|
 | Q1 | Tra khách và credential theo SĐT | `POST /auth/login`, quên mật khẩu, kiểm SĐT đã đăng ký | ~50/giây lúc cao điểm (F-ACC-01.NFR-01) | `uq_customer_phone`, PK `credential` |
-| Q2 | Tăng bộ đếm sai nguyên tử, khoá khi đạt ngưỡng; đặt lại về 0 | Đăng nhập sai/đúng, đổi/đặt lại mật khẩu | Thấp | PK `credential` |
+| Q2 | Giữ lượt kiểm mật khẩu nguyên tử, khoá khi đạt ngưỡng; trừ lại khi mật khẩu đúng | Đăng nhập sai/đúng, đổi/đặt lại mật khẩu | Thấp | PK `credential` |
 | Q3 | Tìm thiết bị theo `(customer_id, fingerprint_hash)` | Đăng nhập | Như Q1 | `uq_device_fingerprint` |
 | Q4 | Liệt kê thiết bị còn tin cậy của một khách | `GET /me/devices` | Rất thấp | `uq_device_fingerprint` (tiền tố `customer_id`; mỗi khách vài dòng) |
 | Q5 | Tra refresh token theo hash; xoay vòng bằng `UPDATE ... WHERE used_at IS NULL AND revoked_at IS NULL` rồi thêm token mới | `POST /auth/refresh` | ~100/giây (150k khách hoạt động/ngày, làm mới mỗi 5 phút khi đang dùng) | `uq_refresh_token_hash` |
@@ -566,19 +566,29 @@ create table identity.credential (
 | Quyết định | Lý do | Nguồn |
 |---|---|---|
 | `ck_credential_algo` | Chặn ghi băm bằng thuật toán khác (bcrypt, SHA) do lỗi cấu hình | NFR-02 |
-| Bộ đếm cộng nguyên tử bằng `UPDATE`, không đọc-rồi-ghi | Nhiều lần thử đồng thời không lọt qua ngưỡng | FR-17, BR-07 |
+| Giữ trước một lượt bằng một câu `UPDATE` nguyên tử **trước khi** băm Argon2 | Kiểm mật khẩu xong mới cộng bộ đếm thì các lần thử đồng thời đều được kiểm, vượt ngưỡng. Không giữ transaction hay khoá dòng trong lúc băm | FR-17, BR-07 |
 | `locked_until` là khoá tạm; `customer.status = LOCKED` là khoá do nhân viên | Hai cơ chế khác nhau: hết giờ tự mở / phải có người mở | FR-17, FR-18 |
 
 ```pgsql
--- Sai mật khẩu (chỉ khi không đang khoá; trong thời gian khoá không tăng — FR-17)
+-- 1. Giữ lượt, trước khi kiểm mật khẩu. Lượt được tính là một lần sai ngay từ đầu; khoá đã hết hạn thì đếm lại từ 1.
+--    0 dòng = đang khoá tạm: không kiểm mật khẩu.
 update identity.credential
-   set failed_count = failed_count + 1,
-       locked_until = case when failed_count + 1 >= :max_failures then now() + :lock_duration else locked_until end
- where customer_id = :id and (locked_until is null or locked_until <= now());
--- Đúng mật khẩu, đặt lại mật khẩu, hết thời gian khoá:
-update identity.credential set failed_count = 0, locked_until = null where customer_id = :id;
+   set failed_count = case when locked_until <= :now then 1 else failed_count + 1 end,
+       locked_until = case when (case when locked_until <= :now then 1 else failed_count + 1 end) >= :max_failures
+                           then :now + :lock_duration else null end
+ where customer_id = :id and (locked_until is null or locked_until <= :now)
+returning failed_count, locked_until;
+-- 2. Chỉ khi mật khẩu đúng: bỏ các lần sai tính tới lượt này (:reserved_count), chỉ gỡ khoá nếu chính lượt này đặt.
+--    Khoá do lần sai đồng thời giữ lượt sau đặt vẫn giữ (BR-07 [Giả định], OQ-054).
+update identity.credential
+   set failed_count = greatest(failed_count - :reserved_count, 0),
+       locked_until = case when :reserved_set_lock then null else locked_until end
+ where customer_id = :id;
+-- Đặt lại mật khẩu:
+update identity.credential
+   set password_hash = :hash, changed_at = :now, failed_count = 0, locked_until = null
+ where customer_id = :id;
 ```
-Khi khoá hết hạn, bước đặt lại về 0 phải chạy trước lần cộng kế tiếp (ứng dụng gọi câu thứ hai khi thấy `locked_until <= now()`).
 
 **Dữ liệu cá nhân:** `password_hash` không bao giờ ra khỏi `identity`; không log.
 
@@ -1130,6 +1140,7 @@ Bảng `internal_blacklist` chuyển từ `kyc` sang `aml_db`. Mọi DB đều c
 
 | Ngày | Thay đổi | Lý do / nguồn |
 |---|---|---|
+| 2026-12-01 (3) | Mục `identity.credential` và Q2: thay SQL "kiểm xong mới cộng" bằng giữ lượt nguyên tử trước khi băm và trừ lại khi đúng (SRS BR-07 v0.7). Không đổi DDL | Soát tài liệu; khớp code `identity` commit b10aba8 |
 | 2026-12-01 (2) | Mục "Challenge giả (Redis)": thêm trường `expiresAt` (hạn so bằng đồng hồ ứng dụng, TTL chỉ để dọn); nhập mã kiểm hạn trong cùng script Lua; chính sách mật khẩu chỉ so SĐT khi challenge giả còn dùng được (SRS BR-11 c v0.7). Không đổi DDL | Khớp code `identity` commit b10aba8 |
 | 2026-12-01 | Mục `identity.otp_challenge`: truy vấn xác minh nội bộ (FR-42) thêm bước 0 kiểm chủ và điều kiện `customer_id = :customer_id` ở bước 1, 2; thêm câu vô hiệu challenge thật khi cấp challenge giả; thêm mục "Challenge giả (Redis)" (khoá, cấp, nhập mã, chính sách mật khẩu); ghi chú mốc gửi lại theo nội dung lệnh; chú thích `uq_challenge_active` trỏ định nghĩa "đối tượng" của SRS §1.3 (OQ-053). Không đổi DDL. Các câu truy vấn mới đã chạy trên PostgreSQL 16 | Review tài liệu F-ACC-01 (P0 kiểm chủ challenge, P1 challenge giả, P1 FR-12); SRS F-ACC-01 v0.6 |
 | 2026-11-04 | Mục `identity` viết lại: thêm ERD, bảng truy vấn, khối lượng, ẩn danh. `customer`: thêm `version`, `updated_at`, kiểm chuẩn hoá SĐT và họ tên, `full_name` `NOT NULL`, bỏ `email`. `credential`: kiểm Argon2id. `device`: `trusted` → `trusted_at`, kiểm độ dài fingerprint. `refresh_token`: thêm `family_expires_at`, `created_at`, ràng buộc hạn, index thu hồi. `otp_challenge`: thêm `superseded_at`, `created_at`, `code_hash` nullable, 13 `CHECK`, `uq_challenge_active`. `consent`: `ip`, `user_agent` `NOT NULL`, kiểm `purpose`, `REVOKE UPDATE, DELETE`. Thêm khoá ngoại nội bộ. DDL và 75 ca kiểm đã chạy trên PostgreSQL 16. Thêm DQ1, DQ2 (OQ-045, OQ-046) | Đối chiếu SRS F-ACC-01 bằng skill `data-model-design`. Không phá tương thích: chưa có dữ liệu thật |

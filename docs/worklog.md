@@ -4,6 +4,36 @@ Ghi theo thứ tự thời gian, mục mới nhất ở trên cùng. Mỗi phầ
 
 ---
 
+## 2026-12-01 — Review độc lập M1 qua các cổng của `/deliver`, sửa P0/P1 (nhánh `fix/M1-review-findings`)
+
+**Làm:** chạy các cổng review của `/deliver` (ADR-0002) cho phần M1 đã code (`identity`, `api-gateway`, web, CI) và nhánh `chore/agent-pipeline`; sửa mọi P0/P1; review lại.
+
+**Lỗi nặng tìm ra (74 test cũ không bắt được), đã sửa:**
+- **P0** `identity`: xác minh challenge nội bộ không kiểm chủ sở hữu, nên OTP gửi về máy người khác duyệt được giao dịch. Nay bắt buộc `customerId` (hợp đồng `internal.yaml` 0.2.0, phá tương thích, chưa có consumer).
+- P1 `identity`: gửi đồng thời vượt khoá tạm; hai cách dò SĐT đã đăng ký qua challenge giả.
+- P1 `api-gateway`: Redis chết thì request treo khoảng 60 giây (thiếu timeout); rate limit theo IP tin `X-Forwarded-For` do client đặt (sửa ở BFF).
+- P1 web: open redirect qua `?next`; một tab cũng mất phiên vì hai lần làm mới đồng thời.
+- P1 pipeline: allowlist cho chạy `node`/`python`/`docker` tuỳ ý; hook lọt vài dạng force push và cho qua khi lỗi.
+
+**Kiểm chứng:**
+- `gradle build --rerun-tasks`: 84 test (identity 54, gateway 9, platform 21), 0 lỗi; 6 test của lỗi P0/P1 backend thấy đỏ trước khi sửa.
+- Web: 15 test `node --test`, lint, build đạt ở máy (12 test đầu đã chạy thêm trên bản sao sạch `node:22`).
+- `scripts/e2e-m1.mjs` trên code đã sửa: 35/35 bước đạt.
+- Hook pipeline: self-test 58 ca đạt. Allowlist mới **chưa thử** với phiên Claude headless.
+- Review lại: code `identity`, `api-gateway`, web **APPROVE**; pipeline **APPROVE có điều kiện** (bật branch protection trước khi chạy headless).
+
+**Lệch pipeline:** để tiết kiệm hạn mức, người điều phối tự sửa lỗi P1 cuối của soát tài liệu (SQL khoá tạm trong data model) và đổi tên hai test sang TC-ACC-039.
+
+**Còn dở (P2 trở xuống, chưa sửa):**
+- `identity`: gửi lại OTP kiểm giới hạn không nguyên tử (spam SMS); khi `notification` lỗi, quên mật khẩu lộ SĐT qua 503/201 (cần xử lý trước khi có adapter thật, M5); chưa giới hạn tần suất theo thiết bị (FR-43).
+- `api-gateway`: body chunked lọt giới hạn kích thước; lỗi 413/404/5xx không theo dạng Problem; `/actuator/prometheus` đòi JWT; chưa đặt timeout tới `identity`; fail-open chưa thành tham số.
+- Web: `route.ts` chưa có unit test; action trong CI ghim theo tag.
+- Pipeline: hook vẫn lách được bằng cách đặt lệnh trong chuỗi message; allowlist không khớp vài lệnh agent được dặn chạy; `git-manager` và `implementer` lệch nhau khi rebase xung đột.
+- Tài liệu: challenge `FACE` chưa mô hình hoá; UI spec lệch bản code; JWKS chưa có trong hợp đồng.
+- M1 theo design §12.4 còn thiếu Helm, mesh, observability đầy đủ; chưa có Playwright. OQ mới: OQ-053, OQ-054.
+
+---
+
 ## 2026-11-30 — CI tối thiểu (M1) trên nhánh `chore/M1-ci`
 
 **Làm:** `.github/workflows/ci.yml` (GitHub Actions), chạy mỗi lần push, ba job: `backend` (JDK 21 + `gradle build` 8.14, Testcontainers dùng Docker của runner), `contracts` (Redocly 2.73.0 lint mọi OpenAPI theo service), `web` (Node 22: `npm ci`, lint, build). Nhánh tách từ `feat/M1-web`.

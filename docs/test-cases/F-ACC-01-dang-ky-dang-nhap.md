@@ -17,7 +17,7 @@
 ## Trạng thái tự động hoá (2026-12-01, code commit b10aba8)
 
 - **Build thật:** 84 test JVM, 0 lỗi (identity 54, api-gateway 9, platform 21); web 15 test (`node --test`); E2E M1 `scripts/e2e-m1.mjs` 35/35 bước đạt (web → api-gateway → identity).
-- **Đã có test tự động, đang pass** (`source-code/services/identity/src/test/`, tên test chứa ID): UNIT TC-ACC-001..006 (`DomainRulesTest`); INTEGRATION TC-ACC-010, 012, 039 (hai test hiện đặt tên "TC-ACC-042 (đồng thời)", cần đổi tên sang TC-ACC-039); API TC-ACC-020..026, 030..038, 040..055 (TC-ACC-032 đủ dòng a–d; TC-ACC-055 cả nhánh `LOCKED` và `CLOSED`), 060..063, 065..068, 070..072, 075, 076 (dòng a–g và h–k), 080, 081; NFR TC-ACC-092 (quét log DEBUG và event trong `IdentityApiTest`).
+- **Đã có test tự động, đang pass** (`source-code/services/identity/src/test/`, tên test chứa ID): UNIT TC-ACC-001..006 (`DomainRulesTest`); INTEGRATION TC-ACC-010, 012, 039; API TC-ACC-020..026, 030..038, 040..055 (TC-ACC-032 đủ dòng a–d; TC-ACC-055 cả nhánh `LOCKED` và `CLOSED`), 060..063, 065..068, 070..072, 075, 076 (dòng a–g và h–k), 080, 081; NFR TC-ACC-092 (quét log DEBUG và event trong `IdentityApiTest`).
 - **Mới phủ một phần:** TC-ACC-065, 067 và TC-ACC-076 dòng j (challenge `FACE` đã đạt dựng bằng ghi DB, OQ-028).
 - **Chưa có test gắn ID:** TC-ACC-011 (BLOCKED, OQ-024); E2E TC-ACC-085..089 (`e2e-m1` chạy luồng qua web BFF nhưng chưa gắn ID TC, chưa dùng trình duyệt thật); NFR TC-ACC-090, 091, 093, 094.
 
@@ -270,7 +270,7 @@ Cả hai: không có tài khoản; challenge còn dùng được, `attemptsRemai
 | b | Xen kẽ cố định ở tầng lưu trữ: 1 lượt sai, lượt của mật khẩu đúng, 3 lượt sai (lượt cuối đạt ngưỡng, đặt khoá); rồi chấp nhận lần đúng | Đang khoá thì không cấp lượt mới; sau khi chấp nhận lần đúng: `failed_count` = 3, `locked_until` vẫn còn (khoá do lần sai đặt được giữ) |
 | c | 4 lượt sai rồi lượt của mật khẩu đúng (chính lượt này đạt ngưỡng, đặt khoá); chấp nhận lần đúng | `failed_count` = 0, `locked_until` null (khoá do chính nó đặt được gỡ) |
 
-- **Ghi chú:** test hiện có `concurrentWrongPasswordsCannotExceedLockout` (a), `correctPasswordKeepsLockSetByConcurrentFailures` (b, c), đang đặt tên "TC-ACC-042 (đồng thời)".
+- **Ghi chú:** test hiện có `concurrentWrongPasswordsCannotExceedLockout` (a), `correctPasswordKeepsLockSetByConcurrentFailures` (b, c).
 
 ### TC-ACC-044 — Tài khoản `LOCKED` và `CLOSED`
 - **Yêu cầu:** FR-18, ST-05 · **AC:** AC-22 · **Mức:** API · **Ưu tiên:** P1
