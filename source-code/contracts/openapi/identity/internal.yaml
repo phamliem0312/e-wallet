@@ -1,10 +1,14 @@
 openapi: 3.1.0
 info:
   title: EWallet identity — API nội bộ
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Chỉ trong service mesh, **không bao giờ qua gateway**. Xác thực bằng mTLS; AuthorizationPolicy chỉ cho `payment` và
-    `bank-gateway` gọi. Nguồn: SRS F-ACC-01.FR-42, api doc §4.
+    `bank-gateway` gọi. Nguồn: SRS F-ACC-01.FR-42 (v0.6), api doc §5.
+
+    **0.2.0 (2026-12-01) — phá tương thích:** `VerifyChallengeRequest` thêm trường bắt buộc `customerId`; request thiếu
+    trường này bị `400 VALIDATION_ERROR`. Chấp nhận phá tương thích vì API chưa có consumer nào (`payment`,
+    `bank-gateway` chưa code), nên không giữ song song 0.1.0.
 servers:
   - url: /
 tags:
@@ -17,6 +21,9 @@ paths:
       tags: [challenges]
       summary: Xác minh challenge xác thực tăng cường cho một lệnh
       description: |
+        **Kiểm chủ sở hữu trước mọi kiểm tra khác** (FR-42, FR-10): `customerId` phải bằng chủ của challenge, áp cho cả
+        yếu tố `OTP` và `FACE` và cả khi xác minh lại cùng `consumerRef`. Sai chủ → `422 CHALLENGE_INVALID` như challenge
+        không tồn tại: không tiêu hao lượt nhập, không có `params.attemptsRemaining`, không ghi `consumerRef`.
         Idempotent theo `(challengeId, consumerRef)` (FR-42): challenge chỉ phục vụ **một** `consumerRef` (khoá idempotency
         của lệnh). Xác minh lại với cùng `consumerRef` vẫn `200`, không cần OTP mới và kể cả khi challenge đã quá hạn trong
         cửa sổ idempotency của lệnh. `consumerRef` khác, OTP sai, hết hạn, hết lượt, nội dung lệnh khác, hoặc challenge đã
@@ -55,8 +62,14 @@ components:
     VerifyChallengeRequest:
       type: object
       additionalProperties: false
-      required: [payload, consumerRef]
+      required: [customerId, payload, consumerRef]
       properties:
+        customerId:
+          type: string
+          format: uuid
+          description: |
+            Khách đặt lệnh. Bên gọi lấy từ danh tính đã xác thực của lệnh (claim `sub` của JWT khách), không bao giờ từ
+            body do client gửi. `identity` so với chủ của challenge; khác → `422 CHALLENGE_INVALID`.
         otp:
           type: string
           pattern: '^[0-9]{6}$'
@@ -72,6 +85,7 @@ components:
           maxLength: 64
           description: Khoá idempotency của lệnh dùng challenge.
       example:
+        customerId: 0193f2a4-7c1e-7b2a-9f00-000000000a01
         otp: '123456'
         payload:
           recipientPhone: '0900000002'

@@ -1,6 +1,6 @@
 # Câu hỏi mở — danh sách chung
 
-- Cập nhật: 2026-11-04 (thêm OQ-030..044 từ SRS F-ACC-01, OQ-045..046 từ data model identity, OQ-047..051 từ hợp đồng api F-ACC-01); 2026-11-10 (OQ-052 từ test case F-ACC-01)
+- Cập nhật: 2026-11-04 (thêm OQ-030..044 từ SRS F-ACC-01, OQ-045..046 từ data model identity, OQ-047..051 từ hợp đồng api F-ACC-01); 2026-11-10 (OQ-052 từ test case F-ACC-01); 2026-12-01 (OQ-053 từ review SRS F-ACC-01 v0.6)
 - Đây là **nơi duy nhất để xem mọi câu hỏi đang chờ quyết định**. Mỗi tài liệu vẫn giữ bảng câu hỏi của riêng nó (ID cục bộ như `Q4`, `UQ2`) để đọc trong ngữ cảnh. File này gom lại, gán ID chung `OQ-NNN`, ghi ai quyết định và câu hỏi đang chặn việc gì.
 
 **Cách dùng:**
@@ -50,6 +50,7 @@
 | OQ-039 | SĐT của tài khoản `CLOSED` có được đăng ký lại không (`customer.phone` duy nhất kể cả `CLOSED`)? Tương tự: SĐT cũ sau khi khách đổi SĐT có được người khác đăng ký ngay không (tiền chuyển theo SĐT sẽ tới chủ mới)? Cách ẩn danh `phone` cũng phụ thuộc câu này | SRS F-ACC-01 Q10; Data model (identity, ẩn danh) | F-ACC-01.BR-10, FR-36; F-ACC-03 | P2 |
 | OQ-040 | Kênh gửi cảnh báo bảo mật (thiết bị mới, đổi mật khẩu, đổi SĐT): SMS, trong ứng dụng, hay email | SRS F-ACC-01 Q11 | F-ACC-01.EV-05..07; F-NTF-01 | P3 |
 | OQ-044 | Chỉ hỗ trợ SĐT Việt Nam, không kiểm đầu số nhà mạng? (khoảng trắng trong SĐT: OQ-016) | SRS F-ACC-01 Q15 | F-ACC-01.BR-01; AC-02 | P3 |
+| OQ-053 | Thay challenge (FR-12): `[Giả định]` hiện tại theo data model là challenge mới chỉ thay challenge cũ cùng (mục đích, chủ, yếu tố, nội dung lệnh), nên khách có thể có nhiều OTP giao dịch còn hiệu lực cùng lúc (mỗi cái gắn một lệnh) và `resendAfter` tính riêng theo nội dung (trần gửi vẫn chung theo SĐT và mục đích). Giữ, hay chỉ cho một challenge còn sống mỗi (mục đích, chủ) và challenge mới thay mọi challenge cũ cùng mục đích? | SRS F-ACC-01 Q16 | F-ACC-01.FR-12, ST-10, AC-54; data model `uq_challenge_active`; TC-ACC-034, 075 (không chặn code: đang code theo giả định) | P3 |
 | OQ-050 | Điều khoản hiện hành (phiên bản và nội dung) lấy từ đâu: endpoint của `identity`, hay nội dung tĩnh trong `web` kèm phiên bản cấu hình? Hợp đồng chỉ cho client biết phiên bản đúng qua `CONSENT_REQUIRED.params.currentTermsVersion` | Hợp đồng api F-ACC-01 | F-ACC-01.FR-04; UI đăng ký | P2 |
 
 ### Thiết kế API
@@ -96,8 +97,8 @@
 | Người quyết định | Số câu mở | Trong đó P1 |
 |---|---|---|
 | Pháp chế / Rủi ro | 14 | 4 (OQ-002, 003, 004, 006) |
-| Product | 18 | 0 |
+| Product | 19 | 0 |
 | Thiết kế API | 9 | 0 |
 | Thiết kế hệ thống / Vận hành / Hạ tầng | 9 | 2 (OQ-024, 027) |
 | Thiết kế UI | 1 | 0 |
-| **Cộng** | **51** | **6** |
+| **Cộng** | **52** | **6** |

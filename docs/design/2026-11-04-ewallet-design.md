@@ -1,6 +1,6 @@
 # Thiết kế chi tiết hệ thống EWallet — Giai đoạn 1 (Microservices)
 
-- Trạng thái: Draft v0.3 — microservices ([ADR-0001](../adr/0001-microservices.md)); đã review, các thay đổi ở mục 15
+- Trạng thái: Draft v0.4 — microservices ([ADR-0001](../adr/0001-microservices.md)); đã review, các thay đổi ở mục 15
 - Ngày: 2026-11-04
 - Đầu vào: [requirements.md v0.2](../requirements.md)
 - Tài liệu đi kèm: [Data model](2026-11-04-ewallet-data-model.md) · [API, event & provider interface](2026-11-04-ewallet-api.md)
@@ -160,7 +160,7 @@ sequenceDiagram
   participant K as Kafka
   W->>P: POST /transfers (Idempotency-Key, recipientPhone, amount, expectedFee, challenge)
   P->>P: Tra order theo customer + Idempotency-Key - đã có thì trả kết quả cũ và dừng
-  P->>I: verifyChallenge(otp, payloadHash, consumerRef = Idempotency-Key)
+  P->>I: verifyChallenge(customerId từ JWT, otp, payload, consumerRef = Idempotency-Key)
   P->>WL: getWallet(A) phải ACTIVE; resolveRecipient(phone) - ví B, trạng thái
   P->>F: quote(P2P, amount) - so với expectedFee
   P->>P: INSERT order PROCESSING, step=STARTED (unique customer + idempotency key)
@@ -184,7 +184,7 @@ sequenceDiagram
 ```
 *(`notification`, `recon`, `audit` cũng nghe các event này.)*
 
-- **Thứ tự kiểm tra là bắt buộc: tra idempotency trước mọi thứ.** Nếu kiểm OTP hay phí trước, một lần retry sau khi mất mạng sẽ nhận `CHALLENGE_INVALID`/`FEE_CHANGED` dù lệnh đã thành công, và khách sẽ chuyển lần nữa. Challenge được xác thực **idempotent theo `consumerRef`**: cùng idempotency key thì xác thực lại vẫn OK. Hai request trùng gửi song song: request sau chờ ở unique index của `payment_order`, rồi trả lại order của request trước.
+- **Thứ tự kiểm tra là bắt buộc: tra idempotency trước mọi thứ.** Nếu kiểm OTP hay phí trước, một lần retry sau khi mất mạng sẽ nhận `CHALLENGE_INVALID`/`FEE_CHANGED` dù lệnh đã thành công, và khách sẽ chuyển lần nữa. Challenge được xác thực **idempotent theo `consumerRef`**: cùng idempotency key thì xác thực lại vẫn OK. `identity` giữ challenge nên **kiểm chủ ở `identity`**: `payment` gửi `customerId` của lệnh, `identity` so với chủ challenge trước mọi kiểm tra khác (cả `OTP` và `FACE`, cả khi xác thực lại); sai chủ → `CHALLENGE_INVALID`, không tốn lượt nhập. Hai request trùng gửi song song: request sau chờ ở unique index của `payment_order`, rồi trả lại order của request trước.
 - **Điểm chốt là `ledger.postJournal`.** Sau bước này lệnh chắc chắn đã thành công: tiền đã chuyển trong một DB transaction của `ledger`.
 - **Bù trừ:** chỉ có một bước cần bù trừ là reservation hạn mức. `limit` tự release khi nghe `PaymentFailed`, và commit khi nghe `PaymentSucceeded`. Nếu event đến chậm, hạn mức bị giữ lâu hơn một chút, nhưng đó là hướng an toàn.
 - **Khi `postJournal` timeout:** `payment` gọi lại với cùng `ref`. Nếu journal đã được ghi, `ledger` trả kết quả cũ. `payment` cũng có thể hỏi `GET /journals?ref=` để biết chắc. Sẽ không bao giờ có chuyện "ghi sổ hai lần" hay "không rõ đã ghi sổ chưa" kéo dài.
@@ -481,3 +481,4 @@ Câu hỏi mở được theo dõi ở [open-questions.md](../open-questions.md)
 | | 🔴 Ngân hàng đã trừ tiền mà `ledger` từ chối → ghi vào SUSPENSE thay vì retry vô hạn; đóng ví qua trạng thái `CLOSING` (6.4, 6.9) |
 | | 🟠 Event có `aggregateversion`; tier lưu theo `customerId`; AML giám sát giao dịch; consent; CCCD hết hạn; step-up `FACE`; void lệnh chưa từng tới ngân hàng; quy ước response sau khi tạo order; `kyc` nghe `WalletClosed` |
 | | 🟡 Kiểm `fee < amount`; trả `BANK_UNAVAILABLE` ở preview; rủi ro R6–R8 |
+| v0.4 (2026-12-01) | 🔴 6.3: `verifyChallenge` gửi `customerId` của lệnh (và `payload` thay cho `payloadHash`, khớp hợp đồng); `identity` kiểm chủ challenge trước mọi kiểm tra khác. Nguồn: review tài liệu F-ACC-01, SRS F-ACC-01.FR-42 v0.6, `identity/internal.yaml` 0.2.0 |

@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | Trạng thái | Draft |
-| Phiên bản | 0.5 |
-| Ngày | 2026-11-04 |
+| Phiên bản | 0.6 |
+| Ngày | 2026-12-01 |
 | Yêu cầu nguồn (sở hữu) | FR-ID-01, FR-ID-05, FR-ID-06 |
 | Yêu cầu liên quan | FR-ID-04 (cấp định danh mặc định), NFR-S-01, NFR-S-02, NFR-S-03, NFR-S-04, NFR-L-03, NFR-O-02, NFR-P-01 |
 | Cross-cutting áp dụng | CC-SEC, CC-COMP, CC-OBS, CC-UX |
@@ -40,7 +40,10 @@ Cho phép khách hàng tạo tài khoản bằng số điện thoại, đăng nh
 | Tài khoản (customer) | Bản ghi định danh của khách trong `identity`, khoá bởi SĐT. Ví được mở tự động sau đăng ký (theo `CustomerRegistered`) |
 | Cấp định danh (tier) | Mức eKYC của tài khoản; `0` = chưa eKYC. Tài khoản mới có tier `0` (FR-ID-04) |
 | OTP | Mã dùng một lần, 6 chữ số, gửi qua `NotificationSender` |
-| Challenge | Yêu cầu xác thực có mã `challengeId`, gắn với một mục đích (`purpose`) và một đối tượng (SĐT hoặc khách). Có `factor` `OTP` hoặc `FACE` |
+| Challenge | Yêu cầu xác thực có mã `challengeId`, gắn với một mục đích (`purpose`) và một đối tượng. Có `factor` `OTP` hoặc `FACE` |
+| Chủ challenge | Khách (`customerId`) cho mọi mục đích trừ `REGISTER`; với `REGISTER` (chưa có khách) là SĐT nhận OTP. Data model: `coalesce(customer_id, phone)` |
+| Đối tượng (của challenge) | Bộ ba (chủ challenge, `factor`, nội dung lệnh). Nội dung lệnh là hash `payload` với `P2P`, `WITHDRAW`, `CHANGE_PHONE` (SĐT mới); rỗng với `REGISTER`, `LOGIN_NEW_DEVICE`, `RESET_PASSWORD`. Hai challenge cùng mục đích và cùng đối tượng thì cái mới thay cái cũ (FR-12); khác nội dung lệnh hoặc khác `factor` thì sống song song. `[Giả định]` khớp `uq_challenge_active` của data model, chờ OQ-053 |
+| Challenge giả | Challenge trả về khi không được gửi OTP để khỏi lộ SĐT có tài khoản hay không: SĐT đã có tài khoản ở bước đầu đăng ký (FR-02), SĐT không có tài khoản `ACTIVE` ở quên mật khẩu (FR-32). Không có mã nào đúng; mọi hành vi khác như challenge thật (BR-11) |
 | Mục đích (purpose) | `REGISTER`, `LOGIN_NEW_DEVICE`, `RESET_PASSWORD`, `CHANGE_PHONE`, và mục đích giao dịch (`P2P`, `WITHDRAW`...). `RESET_PASSWORD` là bổ sung `[Giả định]` so với data model |
 | Thiết bị đã biết | Thiết bị có `fingerprint_hash` đã được ghi cho tài khoản và còn tin cậy (BR-04) |
 | Phiên | Cặp access token (JWT, sống ngắn) và refresh token (xoay vòng) cấp cho một thiết bị |
@@ -192,9 +195,9 @@ Nhân viên không có thao tác nào trong tính năng này. Việc khoá/mở 
   1. Khách (qua client) xin challenge cho một nội dung lệnh.
   2. Hệ thống tạo challenge, hash nội dung, gửi OTP tới SĐT đăng ký của khách (FR-41).
   3. Khách nhập OTP; client gửi lệnh kèm `challengeId` và OTP.
-  4. Dịch vụ giao dịch gọi `identity` xác minh (FR-42).
+  4. Dịch vụ giao dịch gọi `identity` xác minh, kèm `customerId` của khách đặt lệnh (FR-42).
 - **Luồng thay thế:** `A1` Lệnh được gửi lại với cùng `Idempotency-Key` (cùng `consumerRef`): xác minh lại vẫn thành công, không đòi OTP mới.
-- **Luồng lỗi:** `E1` OTP sai, hết hạn, hết lượt, nội dung lệnh khác, hoặc `consumerRef` khác: `CHALLENGE_INVALID`. `E2` Không giao được OTP: `OTP_SEND_FAILED`.
+- **Luồng lỗi:** `E1` Challenge không thuộc khách đặt lệnh, OTP sai, hết hạn, hết lượt, nội dung lệnh khác, hoặc `consumerRef` khác: `CHALLENGE_INVALID`. `E2` Không giao được OTP: `OTP_SEND_FAILED`.
 
 ### 3.2 Yêu cầu chức năng
 
@@ -203,7 +206,7 @@ Nhân viên không có thao tác nào trong tính năng này. Việc khoá/mở 
 | ID | Yêu cầu | Ưu tiên | Nguồn |
 |---|---|---|---|
 | F-ACC-01.FR-01 | Khi khách gửi SĐT hợp lệ (BR-01) để đăng ký, hệ thống phải tạo challenge `REGISTER`, gửi OTP tới SĐT đó, và trả `challengeId`, nơi nhận đã che, thời điểm hết hạn, thời điểm sớm nhất được gửi lại, số lần nhập còn lại. | M | FR-ID-01; [Thiết kế api §2, OQ-019] |
-| F-ACC-01.FR-02 | Khi SĐT gửi để đăng ký đã có tài khoản, hệ thống không được gửi OTP, phải trả phản hồi cùng mã trạng thái và cùng cấu trúc như SĐT mới, và phải gửi thông báo EV-04 tới SĐT đó. Challenge trong phản hồi không được dùng được ở bước hoàn tất. | M | [Giả định]; [Cần xác nhận Q2] |
+| F-ACC-01.FR-02 | Khi SĐT gửi để đăng ký đã có tài khoản, hệ thống không được gửi OTP, phải trả phản hồi cùng mã trạng thái và cùng cấu trúc như SĐT mới, và phải gửi thông báo EV-04 tới SĐT đó. Challenge trong phản hồi là challenge giả: không dùng được ở bước hoàn tất, và mọi phản hồi về sau liên quan tới nó (hoàn tất đăng ký, gửi lại, nhập sai, hết hạn, dùng sai mục đích) phải giống hệt challenge thật theo BR-11. | M | [Giả định]; [Cần xác nhận Q2]; BR-11 |
 | F-ACC-01.FR-03 | Khi khách hoàn tất đăng ký với `challengeId`, OTP đúng, mật khẩu (BR-02), họ tên (BR-03) và đồng ý điều khoản, hệ thống phải tạo đúng một tài khoản ở trạng thái `ACTIVE`, tier `0`, với mật khẩu băm Argon2id. | M | FR-ID-01; FR-ID-04; [Thiết kế §10] |
 | F-ACC-01.FR-04 | Hệ thống không được tạo tài khoản nếu khách chưa đồng ý điều khoản (`TERMS`) ở phiên bản `auth.terms.current_version`; khi tạo, hệ thống phải ghi đồng ý gồm mục đích, phiên bản điều khoản, kết quả đồng ý, thời điểm, địa chỉ IP và user agent. Bản ghi đồng ý chỉ được thêm, không được sửa hay xoá. | M | NFR-L-03; [Thiết kế §6.7; data model identity.consent] |
 | F-ACC-01.FR-05 | Việc tạo tài khoản, ghi mật khẩu, ghi đồng ý, ghi thiết bị và ghi event `CustomerRegistered` phải là một thao tác không thể dở dang: hoặc cùng thành công, hoặc không có gì được ghi. | M | [Thiết kế §6 (outbox)] |
@@ -216,9 +219,9 @@ Nhân viên không có thao tác nào trong tính năng này. Việc khoá/mở 
 | ID | Yêu cầu | Ưu tiên | Nguồn |
 |---|---|---|---|
 | F-ACC-01.FR-09 | Hệ thống phải sinh OTP gồm 6 chữ số bằng bộ sinh số ngẫu nhiên an toàn mật mã, lưu dạng hash, đặt thời hạn `auth.otp.ttl`, và chỉ chấp nhận mã còn hạn: mã hợp lệ khi thời điểm kiểm tra nhỏ hơn thời điểm hết hạn. | M | NFR-S-03; [Thiết kế §10] |
-| F-ACC-01.FR-10 | Challenge phải gắn với một mục đích và một đối tượng (SĐT cho đăng ký, quên mật khẩu và đổi SĐT; khách cho đăng nhập thiết bị mới và giao dịch). Challenge không được dùng cho mục đích khác hoặc đối tượng khác. | M | [Thiết kế data model identity.otp_challenge] |
+| F-ACC-01.FR-10 | Challenge phải gắn với một mục đích và một đối tượng (mục 1.3: chủ challenge là SĐT cho đăng ký, là khách cho mọi mục đích khác; kèm nội dung lệnh nếu có). Challenge không được dùng cho mục đích khác, chủ khác hoặc nội dung lệnh khác; mọi lần xác minh phải kiểm chủ ở `identity` (nơi giữ challenge), kể cả lời gọi nội bộ (FR-42). | M | [Thiết kế data model identity.otp_challenge]; quy tắc "kiểm chủ sở hữu ở service giữ dữ liệu" (CLAUDE.md) |
 | F-ACC-01.FR-11 | Mỗi challenge chỉ được nhập sai tối đa `auth.otp.max_attempts` lần; khi hết lượt, challenge phải bị vô hiệu kể cả khi sau đó nhập đúng mã. Sau mỗi lần nhập sai, hệ thống phải trả số lần còn lại. | M | NFR-S-03; [Thiết kế api §2] |
-| F-ACC-01.FR-12 | Hệ thống không được gửi lại OTP sớm hơn `auth.otp.resend_after` kể từ lần gửi trước (trả `RATE_LIMITED` kèm `Retry-After`). Mỗi lần gửi lại phải tạo challenge mới và vô hiệu challenge cũ cùng mục đích và đối tượng. | M | NFR-S-03; [Thiết kế api §2]; [Giả định] về việc vô hiệu challenge cũ |
+| F-ACC-01.FR-12 | Hệ thống không được gửi lại OTP cho cùng mục đích, cùng SĐT nhận và cùng nội dung lệnh sớm hơn `auth.otp.resend_after` kể từ lần gửi trước (trả `RATE_LIMITED` kèm `Retry-After`). Mỗi lần gửi lại phải tạo challenge mới và vô hiệu (`SUPERSEDED`) challenge còn sống cùng mục đích và cùng đối tượng (mục 1.3). Challenge khác nội dung lệnh (ví dụ hai lệnh `P2P` khác người nhận hoặc số tiền) không thay nhau, sống song song và có mốc `resend_after` riêng; trần của FR-13 vẫn tính chung theo SĐT và mục đích. | M | NFR-S-03; [Thiết kế api §2]; [Thiết kế data model `uq_challenge_active`]; [Giả định] về phạm vi "đối tượng", chờ OQ-053 |
 | F-ACC-01.FR-13 | Hệ thống không được gửi quá `auth.otp.max_sends` OTP trong `auth.otp.send_window` cho cùng một SĐT và mục đích; vượt thì trả `RATE_LIMITED`. | M | NFR-S-03 (chống lạm dụng gửi SMS); [Cần xác nhận Q7] |
 | F-ACC-01.FR-14 | Nếu hệ thống không bàn giao được OTP cho dịch vụ thông báo (lỗi hoặc quá thời gian chờ), hệ thống phải trả `OTP_SEND_FAILED`, vô hiệu challenge vừa tạo, và không tính lần đó vào giới hạn của FR-13. | M | [Thiết kế R6]; [Giả định] |
 
@@ -253,7 +256,7 @@ Nhân viên không có thao tác nào trong tính năng này. Việc khoá/mở 
 
 | ID | Yêu cầu | Ưu tiên | Nguồn |
 |---|---|---|---|
-| F-ACC-01.FR-32 | Khi khách gửi SĐT để quên mật khẩu, hệ thống phải trả cùng mã trạng thái và cùng cấu trúc cho SĐT có và không có tài khoản; chỉ tài khoản `ACTIVE` mới nhận OTP (challenge `RESET_PASSWORD`). | M | FR-ID-06; [Giả định]; [Cần xác nhận Q2] |
+| F-ACC-01.FR-32 | Khi khách gửi SĐT để quên mật khẩu, hệ thống phải trả cùng mã trạng thái và cùng cấu trúc cho SĐT có và không có tài khoản; chỉ tài khoản `ACTIVE` mới nhận OTP (challenge `RESET_PASSWORD`). SĐT không có tài khoản `ACTIVE` nhận challenge giả; mọi phản hồi về sau liên quan tới nó (đặt lại mật khẩu, gửi lại, nhập sai, hết hạn, dùng sai mục đích) phải giống hệt challenge thật theo BR-11. | M | FR-ID-06; [Giả định]; [Cần xác nhận Q2]; BR-11 |
 | F-ACC-01.FR-33 | Khi khách nhập đúng OTP và mật khẩu mới hợp lệ, hệ thống phải đặt mật khẩu mới, thu hồi mọi phiên của tài khoản, đặt bộ đếm sai về 0, gỡ khoá tạm, và gửi thông báo EV-06. Mật khẩu mới không hợp lệ không được làm tiêu hao lượt nhập OTP (BR-06). | M | FR-ID-06; [Cần xác nhận Q5] |
 | F-ACC-01.FR-34 | Khi đổi mật khẩu, hệ thống phải yêu cầu mật khẩu hiện tại đúng (sai thì tính vào bộ đếm của FR-17), từ chối mật khẩu mới trùng mật khẩu hiện tại, thu hồi mọi phiên khác (giữ phiên hiện tại), và gửi thông báo EV-06. | M | FR-ID-06; [Giả định] |
 | F-ACC-01.FR-35 | Khi đổi SĐT, hệ thống phải yêu cầu hai bước theo thứ tự: xác thực khuôn mặt đạt (challenge `CHANGE_PHONE`, `factor = FACE`, do F-ACC-02 thực hiện), rồi OTP gửi tới SĐT mới. | M | FR-ID-06 |
@@ -273,7 +276,7 @@ Nhân viên không có thao tác nào trong tính năng này. Việc khoá/mở 
 | ID | Yêu cầu | Ưu tiên | Nguồn |
 |---|---|---|---|
 | F-ACC-01.FR-41 | Khi khách đã đăng nhập xin challenge cho một lệnh, hệ thống phải hash nội dung lệnh, gắn vào challenge, và gửi OTP tới SĐT đăng ký của khách. Hệ thống không được gửi OTP tới SĐT do client chỉ định. | M | FR-P2P-04; NFR-L-04; [Thiết kế api §2 `/challenges`] |
-| F-ACC-01.FR-42 | Khi dịch vụ giao dịch xác minh challenge, hệ thống phải chấp nhận khi OTP đúng, còn hạn, nội dung lệnh khớp hash, và challenge chưa gắn `consumerRef` khác; phải ghi `consumerRef` vào challenge. Xác minh lại với cùng `consumerRef` phải thành công. Mọi trường hợp còn lại phải trả `CHALLENGE_INVALID`. | M | [Thiết kế api §4 `/internal/challenges/{id}/verify`; data model `consumer_ref`]; F-PAY-03.FR-16, FR-17 |
+| F-ACC-01.FR-42 | Khi dịch vụ giao dịch xác minh challenge, dịch vụ đó phải gửi `customerId` của khách đặt lệnh (lấy từ danh tính đã xác thực của lệnh). Hệ thống phải kiểm trước mọi điều kiện khác rằng challenge tồn tại, thuộc mục đích giao dịch, và `customerId` bằng chủ challenge, cho cả `factor` `OTP` và `FACE` và cả khi xác minh lại; sai thì trả `CHALLENGE_INVALID` mà không tiêu hao lượt nhập, không kèm số lần còn lại, không ghi `consumerRef`. Sau đó hệ thống phải chấp nhận khi OTP đúng (hoặc khuôn mặt đã đạt), còn hạn, nội dung lệnh khớp hash, và challenge chưa gắn `consumerRef` khác; phải ghi `consumerRef` vào challenge. Xác minh lại với cùng `customerId` và cùng `consumerRef` phải thành công. Mọi trường hợp còn lại phải trả `CHALLENGE_INVALID`. | M | [Thiết kế api §5 `/internal/challenges/{id}/verify`; data model `consumer_ref`]; FR-10; F-PAY-03.FR-16, FR-17 |
 
 **Giới hạn tần suất**
 
@@ -295,6 +298,7 @@ Nhân viên không có thao tác nào trong tính năng này. Việc khoá/mở 
 | F-ACC-01.BR-08 | "Thu hồi mọi phiên" nghĩa là thu hồi mọi token family của tài khoản. "Thu hồi mọi phiên khác" giữ lại family của phiên đang thực hiện thao tác. | — | [Giả định] |
 | F-ACC-01.BR-09 | Thông báo bảo mật (EV-04..EV-07) không được chứa mật khẩu, OTP, hay dấu vân tay thiết bị. Thông báo gửi tới SĐT hiện hành của tài khoản; riêng đổi SĐT gửi tới cả SĐT cũ và mới. | — | NFR-S-04; [Giả định] |
 | F-ACC-01.BR-10 | Mỗi SĐT chỉ thuộc về một tài khoản, bất kể trạng thái tài khoản. | — | [Thiết kế data model]; [Cần xác nhận Q10] |
+| F-ACC-01.BR-11 | Challenge giả (FR-02, FR-32) phải cho phản hồi giống hệt challenge thật cùng mục đích ở mọi điểm người không có OTP quan sát được; khác biệt duy nhất là không có mã nào đúng. Cụ thể: (a) gắn với mục đích và SĐT đã cấp nó; (b) cùng hạn `auth.otp.ttl`, cùng `auth.otp.max_attempts`, mỗi lần nhập sai trả `attemptsRemaining` giảm dần như thật, hết lượt hoặc hết hạn thì `CHALLENGE_INVALID` không kèm `attemptsRemaining`; (c) ở bước hoàn tất (đăng ký, đặt lại mật khẩu), BR-06 bước (1) chạy như thật, trong đó BR-02 so mật khẩu với chính SĐT đã cấp challenge: mật khẩu bằng SĐT đó (dạng `0...` hoặc `+84...`) thì `400 VALIDATION_ERROR` ở trường mật khẩu, không tiêu hao lượt; (d) cấp challenge mới (thật hoặc giả) cùng mục đích và cùng SĐT thì challenge giả cũ bị vô hiệu như ST-10, và challenge thật cũ cũng bị vô hiệu khi challenge mới là giả; challenge bị vô hiệu trả `CHALLENGE_INVALID` không kèm `attemptsRemaining`; (e) dùng ở endpoint của mục đích khác thì `CHALLENGE_INVALID` không kèm `attemptsRemaining` và không tiêu hao lượt; (f) cùng giới hạn `resend_after` và trần FR-13. | `auth.otp.ttl`, `auth.otp.max_attempts`, `auth.otp.resend_after`, `auth.otp.max_sends` | [Giả định] suy từ mục tiêu không lộ SĐT của FR-02, FR-32; [Cần xác nhận Q2] |
 
 **Tham số cấu hình**
 
@@ -338,7 +342,7 @@ Trạng thái `PENDING` có trong data model nhưng tính năng này không dùn
 | F-ACC-01.ST-07 | `ISSUED` | OTP đúng | `CONSUMED` | FR-09. Với challenge giao dịch, ghi `consumerRef` (FR-42) |
 | F-ACC-01.ST-08 | `ISSUED` | Đến thời điểm hết hạn | `EXPIRED` | FR-09 |
 | F-ACC-01.ST-09 | `ISSUED` | Nhập sai đủ `auth.otp.max_attempts` lần | `EXHAUSTED` | FR-11 |
-| F-ACC-01.ST-10 | `ISSUED` | Cấp challenge mới cùng mục đích và đối tượng; hoặc không giao được OTP (FR-14) | `SUPERSEDED` | FR-12. Data model có cột `superseded_at` và `uq_challenge_active` bảo vệ bất biến này |
+| F-ACC-01.ST-10 | `ISSUED` | Cấp challenge mới cùng mục đích và cùng đối tượng (mục 1.3: chủ, `factor`, nội dung lệnh); cấp challenge giả cùng mục đích và SĐT (BR-11 d); hoặc không giao được OTP (FR-14) | `SUPERSEDED` | FR-12. Data model có cột `superseded_at` và `uq_challenge_active` bảo vệ bất biến này. Khác nội dung lệnh thì không thay nhau (OQ-053) |
 | F-ACC-01.ST-11 | `CONSUMED`, `EXPIRED`, `EXHAUSTED`, `SUPERSEDED` | bất kỳ | (bị cấm) | Ngoại lệ duy nhất: xác minh lại `CONSUMED` với cùng `consumerRef` (FR-42) vẫn thành công và không đổi trạng thái |
 
 **Refresh token**
@@ -404,7 +408,7 @@ Hợp đồng chi tiết (nguồn sự thật khi code): [identity/public.yaml](
 | POST | `/auth/register` | Không (không phải lệnh tiền); xem FR-12 | Không | `{phone}` | `201 {challengeId, ...}`; 400, 429, 503 `OTP_SEND_FAILED` |
 | POST | `/auth/register/verify` | Không; xem FR-08 | Không | `{challengeId, otp, password, fullName, termsVersion, deviceFingerprint}` | `201` phiên; 400, 409 `PHONE_ALREADY_REGISTERED`, 422 `CHALLENGE_INVALID`/`CONSENT_REQUIRED` |
 | POST | `/auth/login` | Không | Không | `{phone, password, deviceFingerprint}` | `200` phiên; `422 CHALLENGE_REQUIRED` kèm `challengeId`; 401 `INVALID_CREDENTIALS`; 403 `ACCOUNT_TEMP_LOCKED`/`ACCOUNT_LOCKED`; 429 |
-| POST | `/auth/login/verify` | Không | Không | `{challengeId, otp, deviceFingerprint}` | `200` phiên; 422 `CHALLENGE_INVALID` |
+| POST | `/auth/login/verify` | Không | Không | `{challengeId, otp, deviceFingerprint}` | `200` phiên; 422 `CHALLENGE_INVALID`; tài khoản đổi trạng thái sau bước mật khẩu (FR-18): 403 `ACCOUNT_LOCKED` (`LOCKED`), 401 `INVALID_CREDENTIALS` (`CLOSED`) |
 | POST | `/auth/refresh` | Không | Không (BFF gửi refresh token lấy từ cookie) | `{refreshToken}` | `200` phiên mới; 401 `UNAUTHENTICATED` |
 | POST | `/auth/logout` | Không | Khách | | `204` |
 | POST | `/auth/password/forgot` | Không | Không | `{phone}` | `201 {challengeId, ...}` luôn có hình dạng như nhau (FR-32) |
@@ -414,7 +418,7 @@ Hợp đồng chi tiết (nguồn sự thật khi code): [identity/public.yaml](
 | GET, DELETE | `/me/devices`, `/me/devices/{id}` | DELETE idempotent theo `id` | Khách | | 404 `NOT_FOUND` |
 | GET | `/me/consents` | — | Khách | | `200` |
 | POST | `/challenges` | Không | Khách | `{purpose, factor?, payload}` với `purpose` ∈ `P2P`, `CHANGE_PHONE` | `201 Challenge`; 400, 403 `KYC_REQUIRED`, 429, 503 |
-| POST | `/internal/challenges/{id}/verify` | Theo `(id, consumerRef)` | Nội bộ | `{otp?, payload, consumerRef}` | `200 {factor}` / `422 CHALLENGE_INVALID` |
+| POST | `/internal/challenges/{id}/verify` | Theo `(id, consumerRef)` | Nội bộ | `{customerId, otp?, payload, consumerRef}` | `200 {factor}` / `422 CHALLENGE_INVALID` (kể cả `customerId` không phải chủ challenge, FR-42). `customerId` bắt buộc từ hợp đồng `internal.yaml` 0.2.0: phá tương thích, chưa có consumer |
 
 Hợp đồng bổ sung những điểm SRS chưa nói, đều không thêm nghiệp vụ:
 - `AuthSession` có `accessTokenExpiresAt`, `refreshTokenExpiresAt` để BFF lên lịch làm mới và đặt hạn cookie (FR-27, FR-29).
@@ -454,7 +458,7 @@ Mã lỗi từ `INVALID_CREDENTIALS` đến `OTP_SEND_FAILED` là **mới**, c�
 | `ACCOUNT_TEMP_LOCKED` | Đang trong thời gian khoá tạm (FR-17) | 403, `params.retryAfterSeconds` | "Bạn đã nhập sai nhiều lần. Vui lòng thử lại sau {mm:ss}." | Có, sau thời gian khoá |
 | `ACCOUNT_LOCKED` | Tài khoản `LOCKED` | 403 | "Tài khoản của bạn đang bị khoá. Vui lòng liên hệ hỗ trợ." | Không |
 | `CHALLENGE_REQUIRED` | Đăng nhập từ thiết bị mới; hoặc xin OTP đổi SĐT khi khuôn mặt chưa đạt (FR-35) | 422; khi đăng nhập kèm dữ liệu challenge | "Bạn đang đăng nhập trên thiết bị mới. Nhập mã xác thực gửi tới {destinationMasked}." | Có, với mã |
-| `CHALLENGE_INVALID` | OTP sai, hết hạn, hết lượt, đã dùng, sai mục đích/nội dung/`consumerRef`; khuôn mặt không đạt | 422, `params.attemptsRemaining` | "Mã xác thực không đúng hoặc đã hết hạn." | Có, nếu còn lượt hoặc xin mã mới |
+| `CHALLENGE_INVALID` | OTP sai, hết hạn, hết lượt, đã dùng, bị thay, sai mục đích/chủ/nội dung/`consumerRef`; khuôn mặt không đạt; challenge giả (BR-11) | 422, `params.attemptsRemaining` | "Mã xác thực không đúng hoặc đã hết hạn." | Có, nếu còn lượt hoặc xin mã mới |
 | `CONSENT_REQUIRED` | Chưa đồng ý điều khoản hiện hành | 422 | "Bạn cần đồng ý với điều khoản sử dụng để tiếp tục." | Có |
 | `PHONE_ALREADY_REGISTERED` | Hoàn tất đăng ký hoặc đổi SĐT với SĐT đã thuộc tài khoản khác | 409 | "Số điện thoại này đã được đăng ký." | Không |
 | `OTP_SEND_FAILED` | Không bàn giao được OTP cho dịch vụ thông báo | 503 | "Chưa gửi được mã xác thực. Vui lòng thử lại sau ít phút." | Có |
@@ -497,6 +501,9 @@ Số liệu trong các AC là cấu hình **minh hoạ**: `auth.otp.ttl` = 3 ph�
 | F-ACC-01.AC-15 | FR-12, ST-10 | Challenge C1 cấp lúc T | Xin gửi lại lúc T + 29 giây, rồi lúc T + 30 giây | Lúc T + 29 giây: `429 RATE_LIMITED` kèm `Retry-After` = 1. Lúc T + 30 giây: challenge C2 mới được cấp; nhập OTP đúng của C1 trả `CHALLENGE_INVALID`, OTP của C2 được chấp nhận |
 | F-ACC-01.AC-16 | FR-13 | Đã gửi 5 OTP `REGISTER` cho `+84900000001` trong 1 giờ (mỗi lần cách nhau đủ 30 giây) | Gửi lần thứ 6 trong cùng giờ | `429 RATE_LIMITED`; không có OTP thứ 6 |
 | F-ACC-01.AC-17 | FR-14 | `notification` trả lỗi hoặc quá thời gian chờ | Khách gửi SĐT để đăng ký | `503 OTP_SEND_FAILED`; challenge vừa tạo không dùng được; số lần gửi tính cho FR-13 không tăng |
+| F-ACC-01.AC-54 | FR-12, ST-10 | Khách A đã đăng nhập; challenge `P2P` C1 cho payload P1 cấp lúc T | Lúc T + 5 giây xin challenge `P2P` cho payload P2 ≠ P1; lúc T + 10 giây xin lại cho P1 | P2: `201` challenge C2, C1 vẫn dùng được (sống song song). P1 lúc T + 10 giây: `429 RATE_LIMITED` (mốc `resend_after` của P1 tính riêng). Cả hai lần đều tính vào trần FR-13 của SĐT A và mục đích `P2P` |
+| F-ACC-01.AC-55 | BR-11, FR-02, FR-32, BR-02, BR-06 | `+84900000001` đã có tài khoản; `+84900000009` chưa có tài khoản | (a) Bắt đầu đăng ký `+84900000001` (challenge giả) và `+84900000002` (challenge thật), rồi hoàn tất từng challenge với mật khẩu bằng chính SĐT đó (dạng `0...`); (b) quên mật khẩu với `+84900000009` (giả) và một SĐT có tài khoản `ACTIVE` (thật), rồi đặt lại với mật khẩu bằng chính SĐT đó | Mỗi cặp: hai phản hồi cùng `400 VALIDATION_ERROR` ở trường mật khẩu, cùng `code`, `title`, `detail`, `errors`; `attemptsRemaining` của cả hai challenge vẫn 5 |
+| F-ACC-01.AC-56 | BR-11, ST-10 | Như AC-55: một challenge giả G1 và một challenge thật R1 cùng mục đích `REGISTER`, cấp lúc T | (a) Lúc T + 30 giây xin lại cho từng SĐT (G2, R2), rồi nhập mã sai vào G1 và R1; (b) nhập mã sai 5 lần vào G2 và R2, rồi lần thứ 6; (c) với một cặp challenge `REGISTER` giả/thật mới, chưa nhập lần nào, gọi `/auth/password/reset` | (a) G1 và R1 cùng `422 CHALLENGE_INVALID` không kèm `attemptsRemaining`. (b) Cả hai trả `attemptsRemaining` 4, 3, 2, 1, 0 rồi `CHALLENGE_INVALID` không kèm `attemptsRemaining`. (c) Cả hai `CHALLENGE_INVALID` không kèm `attemptsRemaining`; nhập sai sau đó ở `/auth/register/verify` vẫn trả `attemptsRemaining` = 4 cho cả hai |
 
 **Đăng nhập**
 
@@ -559,7 +566,7 @@ Số liệu trong các AC là cấu hình **minh hoạ**: `auth.otp.ttl` = 3 ph�
 | ID | Phủ | Given | When | Then |
 |---|---|---|---|---|
 | F-ACC-01.AC-48 | FR-41, EV-03 | Khách A đã đăng nhập, SĐT đăng ký `+84900000001` | A xin challenge `P2P` với `payload` có `recipientPhone` `+84900000002`, `amount` 3.000.000 | `201`; OTP gửi tới `+84900000001` (không phải `+84900000002`); challenge gắn hash của payload |
-| F-ACC-01.AC-49 | FR-42, ST-07, ST-11 | Challenge C cấp cho payload P; OTP đúng | (a) Xác minh với `consumerRef` K1 và hash P; (b) xác minh lại với K1; (c) xác minh với `consumerRef` K2; (d) xác minh với hash payload khác | (a) `200`. (b) `200`, không cần OTP mới. (c) `422 CHALLENGE_INVALID`. (d) `422 CHALLENGE_INVALID` |
+| F-ACC-01.AC-49 | FR-42, FR-10, ST-07, ST-11 | Challenge C của khách A cấp cho payload P; OTP đúng; khách B khác A | (a) Xác minh với `customerId` A, `consumerRef` K1 và hash P; (b) xác minh lại với A, K1; (c) xác minh với `consumerRef` K2; (d) xác minh với hash payload khác; (e) xác minh C với `customerId` B, OTP đúng, `consumerRef` K3, trước khi C được dùng; (f) sau (a), xác minh với `customerId` B và cùng K1; (g) như (e) với challenge `FACE` đã đạt của A | (a) `200`. (b) `200`, không cần OTP mới. (c) `422 CHALLENGE_INVALID`. (d) `422 CHALLENGE_INVALID`. (e) `422 CHALLENGE_INVALID` không kèm `attemptsRemaining`; số lần nhập của C không đổi; sau đó (a) vẫn `200`. (f) `422 CHALLENGE_INVALID`. (g) `422 CHALLENGE_INVALID`; challenge `FACE` vẫn dùng được cho A |
 
 **Giới hạn tần suất, audit, bảo mật dữ liệu**
 
@@ -573,9 +580,9 @@ Số liệu trong các AC là cấu hình **minh hoạ**: `auth.otp.ttl` = 3 ph�
 
 | Yêu cầu nguồn | FR | BR | AC | Ghi chú |
 |---|---|---|---|---|
-| FR-ID-01 | FR-01..FR-14 | BR-01, 02, 03, 06, 10 | AC-01..AC-17 | |
+| FR-ID-01 | FR-01..FR-14 | BR-01, 02, 03, 06, 10, 11 | AC-01..AC-17, AC-54..AC-56 | Phạm vi "đối tượng" của FR-12 chờ OQ-053 |
 | FR-ID-05 | FR-15..FR-23, FR-38, FR-39 | BR-04, 05, 07 | AC-18..AC-26, AC-45, AC-46 | Q1 chưa chốt việc 2FA mỗi lần hay chỉ thiết bị mới |
-| FR-ID-06 | FR-32..FR-37 | BR-02, 06, 08 | AC-35..AC-44 | Đổi SĐT phụ thuộc F-ACC-02 (khuôn mặt) |
+| FR-ID-06 | FR-32..FR-37 | BR-02, 06, 08, 11 | AC-35..AC-44, AC-55 | Đổi SĐT phụ thuộc F-ACC-02 (khuôn mặt) |
 | NFR-S-02 | FR-27, FR-29, FR-30 | — | AC-30, AC-32, AC-33 | NFR-04 kiểm bằng test phản hồi HTTP |
 | NFR-S-03 | FR-11, FR-13, FR-17, FR-43 | BR-07 | AC-14, AC-16, AC-20, AC-21, AC-50 | NFR-03 kiểm bằng test thời gian |
 | NFR-S-04 | — | BR-09 | AC-52 | NFR-02 |
@@ -586,7 +593,7 @@ Số liệu trong các AC là cấu hình **minh hoạ**: `auth.otp.ttl` = 3 ph�
 | NFR-S-01 | — | — | — | Mã hoá khi truyền/lưu là nền tảng chung (CC-SEC), kiểm ở tầng hạ tầng; riêng HSTS ở NFR-04 |
 | NFR-P-01, NFR-O-02 | — | — | — | NFR-01, NFR-06: load test, giám sát (không ép thành AC) |
 
-Phủ ID: ST-01 (AC-04), ST-02/04 (AC-34), ST-03 (AC-53), ST-05 (AC-22), ST-06 (AC-01, AC-23), ST-07 (AC-12, AC-49), ST-08 (AC-11), ST-09 (AC-14), ST-10 (AC-15), ST-11 (AC-10, AC-12, AC-49), ST-12..ST-14 (AC-28, AC-29), ST-15 (AC-31). EV-01 (AC-04), EV-02 (AC-41), EV-03 (AC-01, AC-48), EV-04 (AC-03), EV-05 (AC-24), EV-06 (AC-36, AC-38), EV-07 (AC-41), EV-08 (AC-51), EV-09 (AC-29, AC-51).
+Phủ ID: ST-01 (AC-04), ST-02/04 (AC-34), ST-03 (AC-53), ST-05 (AC-22), ST-06 (AC-01, AC-23), ST-07 (AC-12, AC-49), ST-08 (AC-11), ST-09 (AC-14), ST-10 (AC-15, AC-54, AC-56), ST-11 (AC-10, AC-12, AC-49), ST-12..ST-14 (AC-28, AC-29), ST-15 (AC-31). EV-01 (AC-04), EV-02 (AC-41), EV-03 (AC-01, AC-48), EV-04 (AC-03), EV-05 (AC-24), EV-06 (AC-36, AC-38), EV-07 (AC-41), EV-08 (AC-51), EV-09 (AC-29, AC-51).
 
 Ghi chú: thao tác khoá/mở khoá (ST-02, ST-03) do F-BO-02 thực hiện; AC-34 và AC-53 chỉ kiểm hệ quả lên đăng nhập và phiên, cần test tích hợp liên tính năng khi F-BO-02 có spec.
 
@@ -611,6 +618,7 @@ Danh sách chung có ID `OQ-` ở [open-questions.md](../../open-questions.md).
 | Q13 | Ví mở bất đồng bộ sau `CustomerRegistered`. Khách vừa đăng ký xong thấy gì trong lúc chưa có ví, và người khác chuyển tiền tới SĐT này trong khoảng đó nhận lỗi `RECIPIENT_NOT_FOUND`. Có chờ ví sẵn sàng trước khi trả kết quả đăng ký không? (OQ-042) | FR-03, FR-05, EV-01 | Kiến trúc / Product |
 | Q14 | `customer.status = PENDING` trong data model dùng cho việc gì? Đăng ký hiện tạo thẳng `ACTIVE`. (OQ-043) | ST-01..ST-05 | Kiến trúc |
 | Q15 | Chỉ hỗ trợ SĐT Việt Nam, không kiểm đầu số nhà mạng: đúng ý không? (OQ-044; khoảng trắng trong SĐT: OQ-016) | BR-01, AC-02 | Product |
+| Q16 | Phạm vi "đối tượng" khi thay challenge (FR-12): hiện `[Giả định]` theo data model, challenge mới chỉ thay challenge cũ cùng (mục đích, chủ, `factor`, nội dung lệnh), nên khách có thể có nhiều OTP giao dịch còn hiệu lực cùng lúc, mỗi cái gắn một lệnh, và `resend_after` tính riêng theo nội dung (trần FR-13 vẫn chung). Phương án khác: một challenge còn sống cho mỗi (mục đích, chủ), challenge mới thay mọi challenge cũ cùng mục đích bất kể nội dung. Chọn phương án nào? (OQ-053) | FR-12, ST-10, AC-54; data model `uq_challenge_active`; TC-ACC-075 | Product / Bảo mật |
 
 ## 10. Lịch sử thay đổi
 
@@ -621,3 +629,4 @@ Danh sách chung có ID `OQ-` ở [open-questions.md](../../open-questions.md).
 | 0.3 | 2026-11-04 | 4.2: trỏ tới hợp đồng trong `contracts/`; `/auth/login/verify` thêm `deviceFingerprint`; `/me/phone` đổi `challengeId` thành `otpChallengeId`; `/challenges` thêm `factor?` và `purpose` `CHANGE_PHONE`; xác minh challenge nhận `payload` và trả `factor`; thay danh sách "chỗ lệch" bằng danh sách điểm hợp đồng bổ sung. §6: ghi `FORBIDDEN` do BFF. Không đổi FR/BR/AC | Viết hợp đồng API bằng skill `api-contract` |
 | 0.4 | 2026-11-10 | AC-07: bỏ tiền đề "hai challenge hợp lệ của cùng SĐT" (mâu thuẫn FR-12 và `uq_challenge_active`), thay bằng hai yêu cầu đồng thời với cùng challenge | Phát hiện khi sinh test case (TC-ACC-010) |
 | 0.5 | 2026-11-10 | §6: `CHALLENGE_REQUIRED` cũng trả ở `POST /challenges` khi xin OTP đổi SĐT mà khuôn mặt chưa đạt (cụ thể hoá FR-35, AC-43). Không đổi FR/BR/AC | Phát hiện khi code `identity`; hợp đồng `identity/public.yaml` v0.2.1 |
+| 0.6 | 2026-12-01 | **FR-42, FR-10, AC-49 (e–g):** xác minh challenge nội bộ bắt buộc `customerId`, `identity` kiểm chủ trước mọi kiểm tra khác cho cả `OTP` và `FACE`, sai chủ trả `CHALLENGE_INVALID` không tiêu hao lượt (hợp đồng `internal.yaml` 0.2.0, phá tương thích, chưa có consumer). **FR-12, ST-10, §1.3, AC-54:** định nghĩa "chủ challenge" và "đối tượng" = (chủ, `factor`, nội dung lệnh) khớp `uq_challenge_active`, khác nội dung thì sống song song, `resend_after` theo nội dung; `[Giả định]`, Q16 (OQ-053). **FR-02, FR-32, BR-11 (mới), AC-55, AC-56:** challenge giả hành xử y hệt challenge thật (chính sách mật khẩu so với SĐT đã cấp, bị thay khi gửi lại, sai mục đích). §4.2: `/auth/login/verify` có 401/403 theo FR-18; §6: `CHALLENGE_INVALID` thêm "bị thay, sai chủ, challenge giả" | Review tài liệu F-ACC-01 (P0: thiếu kiểm chủ challenge; P1: FR-12 lệch data model/hợp đồng/code; P1: dò SĐT đã đăng ký qua challenge giả) |
