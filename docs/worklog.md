@@ -4,6 +4,21 @@ Ghi theo thứ tự thời gian, mục mới nhất ở trên cùng. Mỗi phầ
 
 ---
 
+## 2026-11-30 — CI tối thiểu (M1) trên nhánh `chore/M1-ci`
+
+**Làm:** `.github/workflows/ci.yml` (GitHub Actions), chạy mỗi lần push, ba job: `backend` (JDK 21 + `gradle build` 8.14, Testcontainers dùng Docker của runner), `contracts` (Redocly 2.73.0 lint mọi OpenAPI theo service), `web` (Node 22: `npm ci`, lint, build). Nhánh tách từ `feat/M1-web`.
+
+**Kiểm chứng (diễn tập ở local, trong container):**
+- `gradle clean build --no-build-cache` bằng `gradle:8.14-jdk21`: BUILD SUCCESSFUL, 74 test, 0 lỗi, 0 bỏ qua.
+- Redocly 2.73.0: 5 file OpenAPI hợp lệ.
+- Bản sao sạch của web trên Linux, `node:22`: `npm ci`, lint, build đạt.
+- `actionlint`: không có lỗi.
+- `gradlew` thử trong `eclipse-temurin:21-jdk` vẫn lỗi chứng chỉ TLS khi tải Gradle trên mạng này, nên CI gọi `gradle` trực tiếp; wrapper vẫn chưa được chạy thử.
+
+**Chưa làm:** CI chưa chạy e2e (`scripts/e2e-m1.mjs`), chưa kiểm JSON Schema event và thay đổi phá tương thích hợp đồng, chưa deploy. Chưa bật branch protection (cấu hình trên GitHub, chủ dự án quyết).
+
+---
+
 ## 2026-11-26 — Chạy thử end-to-end M1 (trên nhánh `feat/M1-web`)
 
 **Làm:** chạy cả lát cắt thật: Postgres, Kafka, Redis, `identity` và `api-gateway` (jar trong `eclipse-temurin:21-jre`, thêm vào `docker-compose.yml` profile `apps`), web `next start` trỏ vào gateway. Kịch bản `source-code/scripts/e2e-m1.mjs` giả lập trình duyệt có cookie. Bỏ `output: "standalone"` của web (chưa có Dockerfile, chỉ gây cảnh báo khi `next start`).
