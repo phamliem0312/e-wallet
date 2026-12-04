@@ -8,6 +8,8 @@ Ghi theo thứ tự thời gian, mục mới nhất ở trên cùng. Mỗi phầ
 
 **Làm:** merge `main` vào nhánh để giải xung đột (chỉ `docs/worklog.md`, giữ cả hai phía), rồi merge `--no-ff` vào `main`. Theo yêu cầu của chủ dự án sau khi nhánh qua review độc lập (3 lỗi P1 đã sửa ở commit `70765f4`, review lại APPROVE có điều kiện).
 
+**CI sau merge:** lần chạy đầu trên `main` (`da9e8d9`) đỏ ở job `backend` sau 72 giây (các job `contracts`, `web` xanh); log cần đăng nhập GitHub nên chưa biết test nào hỏng. Chạy lại trên nhánh tạm với cùng code: xanh cả ba job. Kết luận tạm: có test chập chờn (chưa xác định được). Nghi ngờ nhất là test phụ thuộc thời gian: `GatewayRedisDownTest` (dừng container Redis, đòi trả lời dưới 3 giây) và hai test khoá tạm đồng thời của `identity` (TC-ACC-039). Lần sau CI đỏ ở `backend`, đọc log trước khi chạy lại.
+
 **Điều kiện còn lại, chủ dự án làm:** bật branch protection cho `main` trên GitHub (cấm force push, cấm xoá). Allowlist và hook chỉ là lớp nhắc nhở (ADR-0002 đã ghi thật điều này). Allowlist mới chưa thử với phiên Claude chạy tự động (`run-pipeline.ps1`). `docs/backlog.md` chưa có; lần chạy `/deliver` đầu sẽ tạo.
 
 **Còn dở (P2 của review):** hook vẫn lách được bằng cách đặt lệnh trong chuỗi message; allowlist không khớp vài lệnh agent được dặn chạy (kiểm DDL, JSON Schema, oasdiff); `git-manager` và `implementer` lệch nhau khi rebase xung đột; ADR-0002 còn ghi chưa có CI (nay đã có GitHub Actions).
