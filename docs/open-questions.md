@@ -1,6 +1,6 @@
 # Câu hỏi mở — danh sách chung
 
-- Cập nhật: 2026-11-04 (thêm OQ-030..044 từ SRS F-ACC-01, OQ-045..046 từ data model identity, OQ-047..051 từ hợp đồng api F-ACC-01); 2026-11-10 (OQ-052 từ test case F-ACC-01)
+- Cập nhật: 2026-11-04 (thêm OQ-030..044 từ SRS F-ACC-01, OQ-045..046 từ data model identity, OQ-047..051 từ hợp đồng api F-ACC-01); 2026-11-10 (OQ-052 từ test case F-ACC-01); 2026-12-01 (OQ-053 từ review SRS F-ACC-01 v0.6; OQ-054 từ SRS F-ACC-01 v0.7; cập nhật OQ-037)
 - Đây là **nơi duy nhất để xem mọi câu hỏi đang chờ quyết định**. Mỗi tài liệu vẫn giữ bảng câu hỏi của riêng nó (ID cục bộ như `Q4`, `UQ2`) để đọc trong ngữ cảnh. File này gom lại, gán ID chung `OQ-NNN`, ghi ai quyết định và câu hỏi đang chặn việc gì.
 
 **Cách dùng:**
@@ -45,11 +45,13 @@
 | OQ-018 | Yêu cầu phi chức năng không có ưu tiên: coi là `M`? FR-HS-06 (sao kê PDF) để giai đoạn sau? | SRS index Q1, Q2 | Cột ưu tiên trong index | P3 |
 | OQ-031 | Có để lộ SĐT đã đăng ký không (đăng ký, quên mật khẩu)? Đề xuất của spec: không lộ, gửi tin nhắn tới SĐT đó (cần ý kiến Bảo mật) | SRS F-ACC-01 Q2 | F-ACC-01.FR-02, FR-32; AC-03, AC-35 | P2 |
 | OQ-035 | Chính sách mật khẩu: độ dài tối thiểu, quy tắc thành phần ký tự, danh sách mật khẩu bị cấm | SRS F-ACC-01 Q6 | F-ACC-01.BR-02; AC-39 | P3 |
-| OQ-036 | Giá trị tham số `auth.*` (OTP: hạn, số lần, gửi lại, trần gửi; khoá tạm; refresh TTL; idle timeout; rate limit; ngưỡng cảnh báo OTP lỗi) và phạm vi khoá tạm (theo tài khoản có thể bị lợi dụng để khoá nạn nhân) | SRS F-ACC-01 Q7 | F-ACC-01.FR-13, 17, 27, 43; NFR-05 (giá trị trước go-live) | P3 |
+| OQ-036 | Giá trị tham số `auth.*` (OTP: hạn, số lần, gửi lại, trần gửi; khoá tạm; refresh TTL; idle timeout; rate limit; ngưỡng cảnh báo OTP lỗi) và phạm vi khoá tạm (theo tài khoản có thể bị lợi dụng để khoá nạn nhân; khoá tạm cũng làm lộ SĐT có tài khoản, vì SĐT không tồn tại không bao giờ bị khoá, mâu thuẫn tinh thần của FR-16) | SRS F-ACC-01 Q7 | F-ACC-01.FR-13, 17, 27, 43; NFR-05 (giá trị trước go-live) | P3 |
 | OQ-038 | Họ tên tự khai lúc đăng ký (trước eKYC): có thu không, hiển thị ở đâu | SRS F-ACC-01 Q9 | F-ACC-01.FR-03, BR-03 | P3 |
 | OQ-039 | SĐT của tài khoản `CLOSED` có được đăng ký lại không (`customer.phone` duy nhất kể cả `CLOSED`)? Tương tự: SĐT cũ sau khi khách đổi SĐT có được người khác đăng ký ngay không (tiền chuyển theo SĐT sẽ tới chủ mới)? Cách ẩn danh `phone` cũng phụ thuộc câu này | SRS F-ACC-01 Q10; Data model (identity, ẩn danh) | F-ACC-01.BR-10, FR-36; F-ACC-03 | P2 |
 | OQ-040 | Kênh gửi cảnh báo bảo mật (thiết bị mới, đổi mật khẩu, đổi SĐT): SMS, trong ứng dụng, hay email | SRS F-ACC-01 Q11 | F-ACC-01.EV-05..07; F-NTF-01 | P3 |
 | OQ-044 | Chỉ hỗ trợ SĐT Việt Nam, không kiểm đầu số nhà mạng? (khoảng trắng trong SĐT: OQ-016) | SRS F-ACC-01 Q15 | F-ACC-01.BR-01; AC-02 | P3 |
+| OQ-054 | Đăng nhập đúng đồng thời với các lần sai: `[Giả định]` hiện tại ("lượt giữ theo thứ tự", BR-07) là lần đúng chỉ xoá các lần sai giữ lượt trước nó, khoá do lần sai đồng thời giữ lượt sau đặt vẫn giữ dù lần đúng đã được cấp phiên. Giữ, hay để lần đúng đặt bộ đếm về 0 và gỡ mọi khoá (đúng chữ FR-17 nhưng cho kẻ tấn công thêm lượt đoán)? | SRS F-ACC-01 Q17 | F-ACC-01.FR-17, BR-07; TC-ACC-039 (không chặn code: đang code theo giả định) | P3 |
+| OQ-053 | Thay challenge (FR-12): `[Giả định]` hiện tại theo data model là challenge mới chỉ thay challenge cũ cùng (mục đích, chủ, yếu tố, nội dung lệnh), nên khách có thể có nhiều OTP giao dịch còn hiệu lực cùng lúc (mỗi cái gắn một lệnh) và `resendAfter` tính riêng theo nội dung (trần gửi vẫn chung theo SĐT và mục đích). Giữ, hay chỉ cho một challenge còn sống mỗi (mục đích, chủ) và challenge mới thay mọi challenge cũ cùng mục đích? | SRS F-ACC-01 Q16 | F-ACC-01.FR-12, ST-10, AC-54; data model `uq_challenge_active`; TC-ACC-034, 075 (không chặn code: đang code theo giả định) | P3 |
 | OQ-050 | Điều khoản hiện hành (phiên bản và nội dung) lấy từ đâu: endpoint của `identity`, hay nội dung tĩnh trong `web` kèm phiên bản cấu hình? Hợp đồng chỉ cho client biết phiên bản đúng qua `CONSENT_REQUIRED.params.currentTermsVersion` | Hợp đồng api F-ACC-01 | F-ACC-01.FR-04; UI đăng ký | P2 |
 
 ### Thiết kế API
@@ -74,7 +76,7 @@
 | OQ-026 | Có cần trigger ở DB chặn đổi trạng thái từ `SUCCEEDED`/`FAILED`, hay chỉ chặn ở ứng dụng | Data model DQ2 | `payment_order` | P3 |
 | OQ-027 | Chuẩn công ty: service mesh (Istio/Linkerd), Kafka managed hay tự dựng, nền tảng CI/CD | design §14 Q1 | Mốc M1 | P1 |
 | OQ-032 | Web nhận diện thiết bị bằng vân tay trình duyệt hay mã thiết bị trong cookie; thiết bị tin cậy có hết hạn không | SRS F-ACC-01 Q3 | F-ACC-01.BR-04, FR-19..21, FR-23 | P2 |
-| OQ-037 | Nhiều tab làm mới cùng refresh token bị coi là "dùng lại" và mất phiên: BFF làm mới tuần tự hay đặt `auth.refresh.reuse_grace` > 0 | SRS F-ACC-01 Q8 | F-ACC-01.FR-26; AC-29 | P2 |
+| OQ-037 | Nhiều tab làm mới cùng refresh token bị coi là "dùng lại" và mất phiên: BFF làm mới tuần tự hay đặt `auth.refresh.reuse_grace` > 0. **Cập nhật 2026-12-01:** lỗi mất phiên do các yêu cầu đồng thời **trong một tab** đã sửa bằng gom các lần refresh đồng thời trong một process `web` thành một lần (`single-flight`, commit b10aba8). Vẫn mở: nhiều tab và nhiều instance `web` (gom trong một process không che được; cần khoá dùng chung hoặc `reuse_grace` > 0) | SRS F-ACC-01 Q8 | F-ACC-01.FR-26; AC-29 | P2 |
 | OQ-042 | Ví mở bất đồng bộ sau `CustomerRegistered`: khách thấy gì khi chưa có ví; có chờ ví sẵn sàng trước khi trả kết quả đăng ký không | SRS F-ACC-01 Q13 | F-ACC-01.FR-03, FR-05, EV-01; UI | P2 |
 | OQ-043 | `customer.status = PENDING` trong data model dùng cho việc gì (đăng ký hiện tạo thẳng `ACTIVE`) | SRS F-ACC-01 Q14 | F-ACC-01.ST-01..05 | P3 |
 | OQ-046 | Trần gửi OTP và `resendAfter` đặt ở Redis nên mất khi Redis khởi động lại (kẻ tấn công được thêm lượt gửi). Chấp nhận, hay lưu bền theo `(phone, purpose)` không phụ thuộc tài khoản tồn tại? | Data model DQ2 (identity) | F-ACC-01.FR-12, FR-13 | P3 |
@@ -96,8 +98,8 @@
 | Người quyết định | Số câu mở | Trong đó P1 |
 |---|---|---|
 | Pháp chế / Rủi ro | 14 | 4 (OQ-002, 003, 004, 006) |
-| Product | 18 | 0 |
+| Product | 20 | 0 |
 | Thiết kế API | 9 | 0 |
 | Thiết kế hệ thống / Vận hành / Hạ tầng | 9 | 2 (OQ-024, 027) |
 | Thiết kế UI | 1 | 0 |
-| **Cộng** | **51** | **6** |
+| **Cộng** | **53** | **6** |

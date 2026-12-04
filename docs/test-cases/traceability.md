@@ -1,6 +1,6 @@
 # Ma trận truy vết yêu cầu → test case
 
-- Cập nhật: 2026-11-10
+- Cập nhật: 2026-11-10; 2026-12-01 (F-ACC-01: TC-ACC-037, 038, 039, TC-ACC-076 h–k theo SRS v0.7; trạng thái tự động hoá theo code commit b10aba8)
 - Phạm vi hiện có: F-PAY-03, F-ACC-01
 
 Trạng thái phủ: ✅ đã phủ · ⚠️ phủ một phần · ⏸️ bị chặn · ❌ chưa phủ
@@ -90,38 +90,39 @@ Mọi AC-01..42 đều có ít nhất một TC (cột "AC" trong từng test cas
 ### Yêu cầu gốc (requirements.md)
 | Yêu cầu | SRS | Test case | Phủ |
 |---|---|---|---|
-| FR-ID-01 | FR-01..14, BR-01..03, 06, 10 | TC-ACC-001..003, 010, 011, 020..026, 030..036 | ⚠️ TC-011 chờ OQ-024 |
+| FR-ID-01 | FR-01..14, BR-01..03, 06, 10, 11 | TC-ACC-001..003, 010, 011, 020..026, 030..038 | ⚠️ TC-011 chờ OQ-024; phạm vi thay challenge chờ OQ-053 |
 | FR-ID-05 | FR-15..23, 38, 39, BR-04, 05, 07 | TC-ACC-005, 040..049, 070, 071, 086 | ⚠️ 2FA mỗi lần đăng nhập chờ OQ-030 |
-| FR-ID-06 | FR-32..37, BR-08 | TC-ACC-060..063, 065..068, 088 | ⚠️ khuôn mặt chờ OQ-028 |
+| FR-ID-06 | FR-32..37, BR-08, 11 | TC-ACC-037, 038, 060..063, 065..068, 088 | ⚠️ khuôn mặt chờ OQ-028 |
 | NFR-S-02 | FR-27, 29, 30 | TC-ACC-053, 085, 089, 093 | ✅ |
-| NFR-S-03 | FR-11, 13, 17, 43, BR-07 | TC-ACC-033, 035, 042, 043, 080, 091 | ✅ (giá trị chờ OQ-036) |
+| NFR-S-03 | FR-11, 13, 17, 43, BR-07 | TC-ACC-033, 035, 039, 042, 043, 080, 091 | ✅ (giá trị chờ OQ-036; lần đúng đồng thời chờ OQ-054) |
 | NFR-L-03 | FR-04, 23, 40 | TC-ACC-022, 023, 040, 072 | ✅ |
 
 ### Chi tiết theo SRS
 | SRS | Test case | Mức | Phủ |
 |---|---|---|---|
-| FR-01, FR-02 | 020, 021 | API | ✅ |
+| FR-01, FR-02 | 020, 021, 037, 038 | API | ✅ |
 | FR-03..FR-05, FR-07 | 022, 023, 026, 011 | API, INTEGRATION | ⚠️ FR-05 nhánh lỗi chờ OQ-024 |
 | FR-06 | 010 | INTEGRATION | ✅ |
 | FR-08 | 025 | API | ✅ |
-| FR-09..FR-14 | 006, 030..036 | UNIT, API | ✅ |
-| FR-15..FR-23 | 040..049 | API | ✅ |
+| FR-09..FR-14 | 006, 030..036, 075, 076 | UNIT, API | ✅ (FR-12 giả định, OQ-053) |
+| FR-15..FR-23 | 039, 040..049 | INTEGRATION, API | ✅ (FR-17 đồng thời: giả định, OQ-054) |
 | FR-24..FR-28 | 050..054, 012 | API, INTEGRATION | ⚠️ FR-26 chờ OQ-037 |
 | FR-29, FR-30 | 085, 089 | E2E | ✅ (chạy được khi có web) |
 | FR-31 | 055 | API | ✅ |
-| FR-32..FR-34 | 060..063 | API | ✅ |
+| FR-32..FR-34 | 037, 038, 060..063 | API | ✅ |
 | FR-35..FR-37 | 065..068 | API | ⚠️ OQ-028, OQ-045 |
 | FR-38..FR-40 | 070..072 | API | ✅ |
-| FR-41, FR-42 | 075, 076 | API | ✅ |
+| FR-41, FR-42 | 075, 076 | API | ✅ (076 h–k: kiểm chủ) |
 | FR-43 | 080 | API | ✅ |
 | BR-01..BR-03 | 001..003 | UNIT | ✅ |
 | BR-04 | 005, 045 | UNIT, API | ⚠️ OQ-032 |
 | BR-05, BR-06 | 048, 023, 024, 062 | API | ✅ |
-| BR-07, BR-08 | 042, 043, 061, 063 | API | ✅ |
+| BR-07, BR-08 | 039, 042, 043, 061, 063 | INTEGRATION, API | ✅ |
 | BR-09 | 046, 092 | API, NFR | ✅ |
 | BR-10 | 010, 066 | INTEGRATION, API | ✅ |
+| BR-11 | 037, 038 | API | ✅ |
 | ST-01..ST-05 | 022, 044, 049, 055 | API | ✅ |
-| ST-06..ST-11 | 020, 025, 030, 031, 033, 034, 076 | API | ✅ |
+| ST-06..ST-11 | 020, 025, 030, 031, 033, 034, 038, 075, 076 | API | ✅ |
 | ST-12..ST-15 | 051, 052, 054 | API | ✅ |
 | EV-01, EV-02 | 022, 065, 004 | API, UNIT | ⚠️ `displayMasked` chờ OQ-009, 047 |
 | EV-03..EV-07 | 020, 021, 046, 061, 063, 065 | API | ⚠️ kênh gửi chờ OQ-040, 051 |
@@ -130,8 +131,9 @@ Mọi AC-01..42 đều có ít nhất một TC (cột "AC" trong từng test cas
 | NFR-01..NFR-07 | 090..094, 092 | NFR | ✅ (NFR-05 kiểm trên staging) |
 
 ### Tiêu chí chấp nhận
-Mọi AC-01..53 đều có ít nhất một TC. AC bị chặn hoặc chặn một phần: AC-08 (OQ-024), AC-41, AC-43 (OQ-028), AC-51 (TQ1).
+Mọi AC-01..56 đều có ít nhất một TC (AC-54: TC-ACC-075; AC-55: TC-ACC-037; AC-56: TC-ACC-038). AC bị chặn hoặc chặn một phần: AC-08 (OQ-024), AC-41, AC-43 (OQ-028), AC-51 (TQ1).
 
 ### Tổng hợp
-- Mục SRS trong phạm vi (SRS v0.4): 43 FR + 10 BR + 15 ST + 9 EV + 7 NFR = 84, tất cả có TC.
-- 64 TC: UNIT 6 · INTEGRATION 3 · API 45 · E2E 5 · NFR 5. Bị chặn toàn bộ: 1 (TC-ACC-011); chặn một phần: 3 (TC-ACC-004, 065, 067).
+- Mục SRS trong phạm vi (SRS v0.7): 43 FR + 11 BR + 15 ST + 9 EV + 7 NFR = 85, tất cả có TC.
+- 67 TC: UNIT 6 · INTEGRATION 4 · API 47 · E2E 5 · NFR 5. Bị chặn toàn bộ: 1 (TC-ACC-011); chặn một phần: 3 (TC-ACC-004, 065, 067).
+- Tự động hoá (2026-12-01): đã có test gắn ID cho mọi TC UNIT, INTEGRATION (trừ TC-ACC-011 BLOCKED), API và NFR TC-ACC-092; chưa có cho E2E TC-ACC-085..089 và NFR TC-ACC-090, 091, 093, 094. Chi tiết ở mục "Trạng thái tự động hoá" của file test case.

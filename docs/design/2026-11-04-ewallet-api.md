@@ -4,7 +4,7 @@
 
 **Đã có hợp đồng (lint qua 2026-11-04):**
 - Phần F-PAY-03 (v0.1): `openapi/common.yaml`, `openapi/payment/public.yaml` (`/transfers/preview`, `/transfers`, `/orders/{orderId}`), `openapi/wallet/public.yaml` (`/wallet`, `/transfers/recipient`), `events/payment/PaymentSucceeded/v1.json`, `events/payment/PaymentFailed/v1.json`.
-- Phần F-ACC-01 (v0.2): `openapi/identity/public.yaml` (`/auth/*`, `/me/password`, `/me/phone`, `/me/devices`, `/me/consents`, `/challenges`), `openapi/identity/internal.yaml` (`/internal/challenges/{id}/verify`), `openapi/notification/internal.yaml` (`/internal/otp-messages`), `events/identity/CustomerRegistered/v1.json`, `events/identity/CustomerUpdated/v1.json`. Chưa có hợp đồng: `GET /me`, `POST /me/consents`, thông báo bảo mật không phải OTP, `CustomerLocked` (xem OQ-041, 048, 051).
+- Phần F-ACC-01 (public 0.2.2, internal 0.2.0; xem Lịch sử thay đổi): `openapi/identity/public.yaml` (`/auth/*`, `/me/password`, `/me/phone`, `/me/devices`, `/me/consents`, `/challenges`), `openapi/identity/internal.yaml` (`/internal/challenges/{id}/verify`), `openapi/notification/internal.yaml` (`/internal/otp-messages`), `events/identity/CustomerRegistered/v1.json`, `events/identity/CustomerUpdated/v1.json`. Chưa có hợp đồng: `GET /me`, `POST /me/consents`, thông báo bảo mật không phải OTP, `CustomerLocked` (xem OQ-041, 048, 051).
 
 ## 1. Quy ước chung
 
@@ -190,7 +190,7 @@ Chỉ các service được liệt kê ở cột "Được gọi bởi" mới g�
 | `limit` | `POST /internal/reservations` `{id=orderId, customerId, walletId, txType, amount, at}` | `id` | `payment` | `200 RESERVED` / `422 LIMIT_EXCEEDED {scope, remaining}` |
 | | `GET /internal/limits/{walletId}/remaining` | — | `payment` (preview) | |
 | `fee` | `POST /internal/quotes` `{txType, amount, bankCode?, at}` | — | `payment` | `{fee, feeRuleId}` |
-| `identity` | `POST /internal/challenges/{id}/verify` `{otp?, payload, consumerRef}` ([hợp đồng](../../source-code/contracts/openapi/identity/internal.yaml)) | `(id, consumerRef)`: challenge chỉ phục vụ **một** `consumerRef` (idempotency key của lệnh); verify lại với cùng ref → `200` | `payment`, `bank-gateway` | `200 {factor}` / `422 CHALLENGE_INVALID`. `factor` để `payment` so với `requiredFactor` (OQ-049) |
+| `identity` | `POST /internal/challenges/{id}/verify` `{customerId, otp?, payload, consumerRef}` ([hợp đồng](../../source-code/contracts/openapi/identity/internal.yaml) 0.2.0) | `(id, consumerRef)`: challenge chỉ phục vụ **một** `consumerRef` (idempotency key của lệnh); verify lại với cùng ref → `200` | `payment`, `bank-gateway` | `200 {factor}` / `422 CHALLENGE_INVALID`. **Kiểm chủ trước mọi thứ:** `customerId` (bên gọi lấy từ JWT của lệnh) khác chủ challenge → `422` không tốn lượt, cho cả `OTP` và `FACE`, kể cả verify lại (F-ACC-01.FR-42). `factor` để `payment` so với `requiredFactor` (OQ-049) |
 | `wallet` | `GET /internal/recipients?phone=` | — | `payment` | `{walletId, ledgerAccountCode, status, displayMasked}` |
 | | `GET /internal/wallets/{id}` | — | `payment`, `bank-gateway` | |
 | `payment` | `GET /internal/orders/open?walletId=` | — | `wallet` (đóng ví) | Số lệnh `PROCESSING`/`UNKNOWN` |
@@ -420,3 +420,9 @@ Mỗi interface có một abstract test class (ví dụ `BankGatewayContractTest
 - Lỗi kỹ thuật trả về `Unknown`, không throw.
 
 `FakeBankGateway` và mọi adapter thật sau này đều extend class này và phải pass (PR-07).
+
+## Lịch sử thay đổi
+
+| Ngày | Thay đổi | Lý do |
+|---|---|---|
+| 2026-12-01 | §5 `identity` verify challenge: thêm `customerId` bắt buộc và quy tắc kiểm chủ (hợp đồng `identity/internal.yaml` 0.1.0 → 0.2.0, **phá tương thích**, chấp nhận vì chưa có consumer nào). Hợp đồng `identity/public.yaml` 0.2.1 → 0.2.2 (không phá tương thích) | Review tài liệu F-ACC-01; SRS F-ACC-01 v0.6 |

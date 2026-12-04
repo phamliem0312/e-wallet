@@ -4,6 +4,137 @@ Ghi theo thứ tự thời gian, mục mới nhất ở trên cùng. Mỗi phầ
 
 ---
 
+## 2026-12-04 — Merge nhánh `chore/agent-pipeline` vào `main`
+
+**Làm:** merge `main` vào nhánh để giải xung đột (chỉ `docs/worklog.md`, giữ cả hai phía), rồi merge `--no-ff` vào `main`. Theo yêu cầu của chủ dự án sau khi nhánh qua review độc lập (3 lỗi P1 đã sửa ở commit `70765f4`, review lại APPROVE có điều kiện).
+
+**Điều kiện còn lại, chủ dự án làm:** bật branch protection cho `main` trên GitHub (cấm force push, cấm xoá). Allowlist và hook chỉ là lớp nhắc nhở (ADR-0002 đã ghi thật điều này). Allowlist mới chưa thử với phiên Claude chạy tự động (`run-pipeline.ps1`). `docs/backlog.md` chưa có; lần chạy `/deliver` đầu sẽ tạo.
+
+**Còn dở (P2 của review):** hook vẫn lách được bằng cách đặt lệnh trong chuỗi message; allowlist không khớp vài lệnh agent được dặn chạy (kiểm DDL, JSON Schema, oasdiff); `git-manager` và `implementer` lệch nhau khi rebase xung đột; ADR-0002 còn ghi chưa có CI (nay đã có GitHub Actions).
+
+---
+
+## 2026-12-01 — Review độc lập M1 qua các cổng của `/deliver`, sửa P0/P1 (nhánh `fix/M1-review-findings`)
+
+**Làm:** chạy các cổng review của `/deliver` (ADR-0002) cho phần M1 đã code (`identity`, `api-gateway`, web, CI) và nhánh `chore/agent-pipeline`; sửa mọi P0/P1; review lại.
+
+**Lỗi nặng tìm ra (74 test cũ không bắt được), đã sửa:**
+- **P0** `identity`: xác minh challenge nội bộ không kiểm chủ sở hữu, nên OTP gửi về máy người khác duyệt được giao dịch. Nay bắt buộc `customerId` (hợp đồng `internal.yaml` 0.2.0, phá tương thích, chưa có consumer).
+- P1 `identity`: gửi đồng thời vượt khoá tạm; hai cách dò SĐT đã đăng ký qua challenge giả.
+- P1 `api-gateway`: Redis chết thì request treo khoảng 60 giây (thiếu timeout); rate limit theo IP tin `X-Forwarded-For` do client đặt (sửa ở BFF).
+- P1 web: open redirect qua `?next`; một tab cũng mất phiên vì hai lần làm mới đồng thời.
+- P1 pipeline: allowlist cho chạy `node`/`python`/`docker` tuỳ ý; hook lọt vài dạng force push và cho qua khi lỗi.
+
+**Kiểm chứng:**
+- `gradle build --rerun-tasks`: 84 test (identity 54, gateway 9, platform 21), 0 lỗi; 6 test của lỗi P0/P1 backend thấy đỏ trước khi sửa.
+- Web: 15 test `node --test`, lint, build đạt ở máy (12 test đầu đã chạy thêm trên bản sao sạch `node:22`).
+- `scripts/e2e-m1.mjs` trên code đã sửa: 35/35 bước đạt.
+- Hook pipeline: self-test 58 ca đạt. Allowlist mới **chưa thử** với phiên Claude headless.
+- Review lại: code `identity`, `api-gateway`, web **APPROVE**; pipeline **APPROVE có điều kiện** (bật branch protection trước khi chạy headless).
+
+**Lệch pipeline:** để tiết kiệm hạn mức, người điều phối tự sửa lỗi P1 cuối của soát tài liệu (SQL khoá tạm trong data model) và đổi tên hai test sang TC-ACC-039.
+
+**Còn dở (P2 trở xuống, chưa sửa):**
+- `identity`: gửi lại OTP kiểm giới hạn không nguyên tử (spam SMS); khi `notification` lỗi, quên mật khẩu lộ SĐT qua 503/201 (cần xử lý trước khi có adapter thật, M5); chưa giới hạn tần suất theo thiết bị (FR-43).
+- `api-gateway`: body chunked lọt giới hạn kích thước; lỗi 413/404/5xx không theo dạng Problem; `/actuator/prometheus` đòi JWT; chưa đặt timeout tới `identity`; fail-open chưa thành tham số.
+- Web: `route.ts` chưa có unit test; action trong CI ghim theo tag.
+- Pipeline: hook vẫn lách được bằng cách đặt lệnh trong chuỗi message; allowlist không khớp vài lệnh agent được dặn chạy; `git-manager` và `implementer` lệch nhau khi rebase xung đột.
+- Tài liệu: challenge `FACE` chưa mô hình hoá; UI spec lệch bản code; JWKS chưa có trong hợp đồng.
+- M1 theo design §12.4 còn thiếu Helm, mesh, observability đầy đủ; chưa có Playwright. OQ mới: OQ-053, OQ-054.
+
+---
+
+## 2026-11-30 — CI tối thiểu (M1) trên nhánh `chore/M1-ci`
+
+**Làm:** `.github/workflows/ci.yml` (GitHub Actions), chạy mỗi lần push, ba job: `backend` (JDK 21 + `gradle build` 8.14, Testcontainers dùng Docker của runner), `contracts` (Redocly 2.73.0 lint mọi OpenAPI theo service), `web` (Node 22: `npm ci`, lint, build). Nhánh tách từ `feat/M1-web`.
+
+**Kiểm chứng (diễn tập ở local, trong container):**
+- `gradle clean build --no-build-cache` bằng `gradle:8.14-jdk21`: BUILD SUCCESSFUL, 74 test, 0 lỗi, 0 bỏ qua.
+- Redocly 2.73.0: 5 file OpenAPI hợp lệ.
+- Bản sao sạch của web trên Linux, `node:22`: `npm ci`, lint, build đạt.
+- `actionlint`: không có lỗi.
+- `gradlew` thử trong `eclipse-temurin:21-jdk` vẫn lỗi chứng chỉ TLS khi tải Gradle trên mạng này, nên CI gọi `gradle` trực tiếp; wrapper vẫn chưa được chạy thử.
+
+**Push và chạy trên GitHub (2026-12-01):** lần push đầu bị từ chối vì Personal Access Token không có quyền `workflow` (bắt buộc khi thêm hoặc sửa file trong `.github/workflows/`); chủ dự án đã cấp quyền, push thành công. Lần chạy đầu trên commit `d571a50` đạt cả ba job: `contracts` 13 giây, `web` khoảng 1 phút, `backend` 3 phút 20 giây.
+
+**Chưa làm:** CI chưa chạy e2e (`scripts/e2e-m1.mjs`), chưa kiểm JSON Schema event và thay đổi phá tương thích hợp đồng, chưa deploy. Chưa bật branch protection (cấu hình trên GitHub, chủ dự án quyết).
+
+---
+
+## 2026-11-26 — Chạy thử end-to-end M1 (trên nhánh `feat/M1-web`)
+
+**Làm:** chạy cả lát cắt thật: Postgres, Kafka, Redis, `identity` và `api-gateway` (jar trong `eclipse-temurin:21-jre`, thêm vào `docker-compose.yml` profile `apps`), web `next start` trỏ vào gateway. Kịch bản `source-code/scripts/e2e-m1.mjs` giả lập trình duyệt có cookie. Bỏ `output: "standalone"` của web (chưa có Dockerfile, chỉ gây cảnh báo khi `next start`).
+
+**Kiểm chứng:**
+- 35/35 bước đạt: chuyển hướng khi chưa đăng nhập; cookie thiết bị, CSRF, phiên đều HttpOnly + SameSite=Lax; CSP và HSTS; POST thiếu CSRF bị 403; đăng ký (thiếu đồng ý → `CONSENT_REQUIRED`), body trả trình duyệt không có token; thiết bị và đồng ý; đăng xuất; sai mật khẩu; đăng nhập thiết bị đã biết không cần OTP; thiết bị mới qua OTP; BFF tự làm mới phiên; đổi mật khẩu thu hồi phiên khác, giữ phiên hiện tại; quên và đặt lại mật khẩu thu hồi mọi phiên; gateway không định tuyến `/internal/**`, chặn `/me` khi không có token; BFF không chuyển đường dẫn ngoài danh sách.
+- Outbox của `identity`: 2 `CustomerRegistered` và 16 `AuditRecorded`, tất cả đã relay; đọc được `CustomerRegistered` dạng CloudEvents trên topic `identity.events`.
+- Lần chạy đầu 33/34: một bước của kịch bản sai, không phải lỗi hệ thống. Sau khi đặt lại mật khẩu, access token JWT cũ còn dùng được tới khi hết hạn (tối đa 5 phút); refresh token thì đã bị thu hồi. Đúng FR-31 và design §10; đã sửa kịch bản kiểm cả hai ý.
+
+**Lưu ý:** cửa sổ 5 phút ở trên là đánh đổi có chủ đích của JWT không trạng thái: khách đổi mật khẩu vì nghi bị lộ thì kẻ đang giữ access token vẫn dùng được tới 5 phút.
+
+**Chưa kiểm:** giao diện thật trong trình duyệt (kịch bản chỉ gọi BFF như trình duyệt, không render trang, không kiểm accessibility); test Playwright cho TC-ACC-085..089; nhiều tab làm mới cùng lúc (OQ-037); chạy trên HTTPS (cookie `Secure`).
+
+---
+
+## 2026-11-25 — UI F-ACC-01 và web BFF (M1) trên nhánh `feat/M1-web`
+
+**Làm:**
+- `docs/ui/features/F-ACC-01-dang-ky-dang-nhap.md`: 9 màn hình (đổi SĐT chưa thiết kế, chờ F-ACC-02), ánh xạ 15 mã lỗi. Quyết định: OTP nằm cùng màn hình với mật khẩu vì API không có bước chỉ xác minh OTP; gửi lại mã khi đăng nhập thiết bị mới phải gọi lại `login`, nên mật khẩu chỉ giữ trong state của trang.
+- `source-code/frontend/apps/web` (Next.js 15.5, Tailwind): trang đăng ký, đăng nhập (kèm bước OTP thiết bị mới), quên mật khẩu, tài khoản, đổi mật khẩu, thiết bị và đồng ý. BFF là một route handler proxy có danh sách cho phép: token chỉ nằm trong cookie httpOnly, CSRF kiểu double-submit, dấu vân tay thiết bị là UUID trong cookie httpOnly, làm mới phiên một lần khi gặp 401. CSP, HSTS qua `next.config.ts`.
+
+**Kiểm chứng:** `tsc --noEmit`, `eslint`, `next build` đều sạch. **Chưa chạy end-to-end** với `identity` và `api-gateway` thật (bị ngắt giữa lúc build jar); chưa có test tự động cho web.
+
+**Lệch so với design system:** registry của shadcn/ui bị mạng công ty chặn, nên component viết tay bằng Tailwind (giữ tên và hành vi); không dùng react-hook-form + Zod; ô OTP là một ô 6 chữ số thay vì 6 ô; font hệ thống thay cho Be Vietnam Pro (tải Google Fonts lúc build có thể bị chặn).
+
+**Còn dở:** chạy thử end-to-end; test UI (Vitest) và E2E (Playwright) TC-ACC-085..089; làm mới phiên nhiều tab có thể mất phiên (OQ-037); CSP còn `'unsafe-inline'` cho script; nội dung điều khoản là trang giữ chỗ (OQ-050).
+
+---
+## 2026-11-11 — `api-gateway` (M1) trên nhánh `feat/M1-api-gateway`
+
+Chủ dự án chọn để phiên này làm tiếp (thay vì luồng `/deliver` của ADR-0002). Nhánh tách từ `feat/F-ACC-01-identity-service`, nên cũng chưa merge: hai nhánh chờ review độc lập.
+
+**Làm:** `gateways/api-gateway` (Spring Cloud Gateway, WebFlux): định tuyến `/api/v1/auth/**`, `/api/v1/me/**`, `/api/v1/challenges` tới `identity`; kiểm JWT ES256 bằng JWKS của `identity` và đúng issuer; rate limit theo IP của khách trên Redis (cửa sổ cố định, lỗi Redis thì cho qua); giới hạn kích thước request; lỗi do gateway trả có dạng Problem. `/internal/**` và JWKS không được định tuyến.
+
+**Kiểm chứng:** 7/7 test (`GatewayTest`, identity giả bằng HTTP server của JDK, Redis thật): công khai đi qua, thiếu/sai chữ ký/sai issuer/hết hạn bị chặn với đúng mã, token hợp lệ đi qua kèm `Authorization`, `/internal/**` trả 404, path traversal trả 400, request thứ 6 trong cửa sổ bị `429` có `Retry-After`, request quá cỡ bị `413`.
+
+**Phát hiện:** tôi viết bộ chặn path traversal riêng (lo `/api/v1/auth/../../internal/...` lọt qua rồi được Tomcat của identity chuẩn hoá thành `/internal/...`). Bỏ thử bộ chặn thì test vẫn đạt: tường lửa mặc định của Spring Security (StrictServerWebExchangeFirewall) đã chặn. Đã xoá bộ chặn thừa, siết test về đúng mã 400 để giữ hành vi này nếu sau này ai tắt tường lửa.
+
+**Chưa làm / chưa kiểm:** chưa chạy cùng `identity` thật (mới test với identity giả); `traceparent` sang service phía sau dựa vào Micrometer tracing, chưa kiểm; lỗi 404/413 do Spring trả chưa có dạng Problem đầy đủ (`code`, `traceId`); số liệu rate limit và kích thước là giả định (OQ-036); `max-trusted-index` = 1 phụ thuộc cách web BFF đặt `X-Forwarded-For`, cần kiểm khi có web.
+
+---
+
+## 2026-11-10 — Service `identity` (F-ACC-01) trên nhánh `feat/F-ACC-01-identity-service`
+
+**Bối cảnh git:** giữa chừng phát hiện nhánh `chore/agent-pipeline` (ADR-0002, do phiên khác tạo, chưa merge): không commit thẳng `main`, merge sau khi qua cổng review độc lập. Phần việc này vì vậy nằm trên nhánh tính năng, **đã push, chưa merge**: chưa qua cổng code-reviewer.
+
+**Làm:**
+- `services/identity`: 15 endpoint theo hợp đồng (đăng ký, đăng nhập, xác minh thiết bị mới, làm mới phiên, đăng xuất, quên/đặt lại/đổi mật khẩu, đổi SĐT, thiết bị, đồng ý, challenge, xác minh challenge nội bộ) và JWKS. Migration `V1__identity.sql` sinh tự động từ DDL của data model.
+- `platform-starter-web`: kiểm JWT cho mọi service có resource server (lỗi xác thực trả Problem `UNAUTHENTICATED`/`TOKEN_EXPIRED`); `params.retryAfterSeconds` tự ra header `Retry-After`. `platform-starter-observability` (chỉ gom dependency). Convention Gradle cho service (`bootJar`).
+- Hợp đồng `identity/public.yaml` v0.2.1 (`/challenges` trả `CHALLENGE_REQUIRED`), SRS F-ACC-01 v0.5, README của `source-code`.
+
+**Kiểm chứng (container `gradle:8.14-jdk21`, Postgres + Kafka + Redis thật qua Testcontainers):**
+- `gradle clean build`: đạt, 67/67 test (core 6, messaging 7, web 8, `DomainRulesTest` 21, `IdentityApiTest` 25). Phủ 51 trong 64 TC của F-ACC-01 (chi tiết ở đầu file test case).
+- Lần chạy đầu 1 test fail do lỗi của test (quên thời gian chờ gửi lại 30 giây), không phải của code; đã sửa test.
+- Phá thử hai chỗ (bỏ thu hồi family khi refresh token bị dùng lại; bỏ challenge giả cho SĐT đã đăng ký): đúng 2 test tương ứng fail; đã khôi phục.
+- Redocly lint `identity/public.yaml`: hợp lệ.
+
+**Quyết định / phát hiện:**
+- Challenge giả (SĐT đã đăng ký khi đăng ký, SĐT không có tài khoản khi quên mật khẩu) phải đếm lượt nhập như thật; nếu không, kẻ dò chỉ cần nhập một mã sai là phân biệt được. Bộ đếm của challenge giả nằm ở Redis.
+- Khoá tạm (FR-17) làm lộ SĐT có tài khoản, vì SĐT không tồn tại không bao giờ bị khoá. Đã ghi thêm vào OQ-036.
+- Access token hết hạn đúng tại `exp` (không có độ trễ cho phép), để khớp AC-27.
+- Khoá ký JWT cấu hình bằng JWK (`AUTH_JWT_PRIVATE_JWK`), không phải PEM; thiếu khoá thì sinh khoá tạm, bị cấm ở profile `prod`.
+- Quy tắc che tên trong event (`displayMasked`) là giả định từ ví dụ duy nhất của data model, gói trong một hàm (OQ-009, OQ-047).
+- Lỗi công cụ: heredoc của Bash làm mất một lớp dấu gạch chéo ngược trong chuỗi regex Java. Compiler bắt được 2 chỗ; chỗ thứ ba vẫn compile được (thành một escape hợp lệ khác) nên phải dò tay. Từ đó ghi file Java bằng công cụ Write.
+
+**Chưa kiểm / còn dở:**
+- Chưa qua review độc lập; chưa chạy service thật qua docker compose (mới chạy trong test).
+- Chưa có: adapter thật tới `notification` (M5), luồng khuôn mặt (F-ACC-02) nên đổi SĐT chỉ test được bằng cách ghi DB, thu hồi phiên chủ động khi nhân viên khoá tài khoản (F-BO-02), job dọn token và challenge hết hạn, ẩn danh dữ liệu.
+- 13 TC chưa tự động: TC-ACC-011 (OQ-024), E2E 085..089 (chưa có web), NFR 090..094; TC-ACC-081 (audit) mới phủ 2 trong 9 thao tác.
+- Giới hạn tần suất dùng cửa sổ cố định; một khoá ký, chưa xoay vòng khoá (đều có ghi chú `ponytail:` trong code).
+- Commit `596a526` trên `main` đã kéo nhầm `.claude/settings.json` của phiên khác (file bật plugin, không có bí mật).
+
+---
+
 ## 2026-11-10 — Bộ agent và luồng phát triển tự động (ADR-0002)
 
 **Quyết định của chủ dự án (qua hộp hỏi):** git trunk-based + nhánh tính năng, merge `--no-ff` sau khi qua cổng (thay cho push thẳng `main`); agent chỉ dừng khi bị chặn; quyền dùng allowlist + chặn lệnh nguy hiểm (không dùng bypassPermissions).

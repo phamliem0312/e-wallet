@@ -1,6 +1,6 @@
 # Thiết kế chi tiết hệ thống EWallet — Giai đoạn 1 (Microservices)
 
-- Trạng thái: Draft v0.3 — microservices ([ADR-0001](../adr/0001-microservices.md)); đã review, các thay đổi ở mục 15
+- Trạng thái: Draft v0.5 — microservices ([ADR-0001](../adr/0001-microservices.md)); đã review, các thay đổi ở mục 15
 - Ngày: 2026-11-04
 - Đầu vào: [requirements.md v0.2](../requirements.md)
 - Tài liệu đi kèm: [Data model](2026-11-04-ewallet-data-model.md) · [API, event & provider interface](2026-11-04-ewallet-api.md)
@@ -160,7 +160,7 @@ sequenceDiagram
   participant K as Kafka
   W->>P: POST /transfers (Idempotency-Key, recipientPhone, amount, expectedFee, challenge)
   P->>P: Tra order theo customer + Idempotency-Key - đã có thì trả kết quả cũ và dừng
-  P->>I: verifyChallenge(otp, payloadHash, consumerRef = Idempotency-Key)
+  P->>I: verifyChallenge(customerId từ JWT, otp, payload, consumerRef = Idempotency-Key)
   P->>WL: getWallet(A) phải ACTIVE; resolveRecipient(phone) - ví B, trạng thái
   P->>F: quote(P2P, amount) - so với expectedFee
   P->>P: INSERT order PROCESSING, step=STARTED (unique customer + idempotency key)
@@ -184,7 +184,7 @@ sequenceDiagram
 ```
 *(`notification`, `recon`, `audit` cũng nghe các event này.)*
 
-- **Thứ tự kiểm tra là bắt buộc: tra idempotency trước mọi thứ.** Nếu kiểm OTP hay phí trước, một lần retry sau khi mất mạng sẽ nhận `CHALLENGE_INVALID`/`FEE_CHANGED` dù lệnh đã thành công, và khách sẽ chuyển lần nữa. Challenge được xác thực **idempotent theo `consumerRef`**: cùng idempotency key thì xác thực lại vẫn OK. Hai request trùng gửi song song: request sau chờ ở unique index của `payment_order`, rồi trả lại order của request trước.
+- **Thứ tự kiểm tra là bắt buộc: tra idempotency trước mọi thứ.** Nếu kiểm OTP hay phí trước, một lần retry sau khi mất mạng sẽ nhận `CHALLENGE_INVALID`/`FEE_CHANGED` dù lệnh đã thành công, và khách sẽ chuyển lần nữa. Challenge được xác thực **idempotent theo `consumerRef`**: cùng idempotency key thì xác thực lại vẫn OK. `identity` giữ challenge nên **kiểm chủ ở `identity`**: `payment` gửi `customerId` của lệnh, `identity` so với chủ challenge trước mọi kiểm tra khác (cả `OTP` và `FACE`, cả khi xác thực lại); sai chủ → `CHALLENGE_INVALID`, không tốn lượt nhập. Hai request trùng gửi song song: request sau chờ ở unique index của `payment_order`, rồi trả lại order của request trước.
 - **Điểm chốt là `ledger.postJournal`.** Sau bước này lệnh chắc chắn đã thành công: tiền đã chuyển trong một DB transaction của `ledger`.
 - **Bù trừ:** chỉ có một bước cần bù trừ là reservation hạn mức. `limit` tự release khi nghe `PaymentFailed`, và commit khi nghe `PaymentSucceeded`. Nếu event đến chậm, hạn mức bị giữ lâu hơn một chút, nhưng đó là hướng an toàn.
 - **Khi `postJournal` timeout:** `payment` gọi lại với cùng `ref`. Nếu journal đã được ghi, `ledger` trả kết quả cũ. `payment` cũng có thể hỏi `GET /journals?ref=` để biết chắc. Sẽ không bao giờ có chuyện "ghi sổ hai lần" hay "không rõ đã ghi sổ chưa" kéo dài.
@@ -349,6 +349,7 @@ DDL chi tiết xem [2026-11-04-ewallet-data-model.md](2026-11-04-ewallet-data-mo
 ## 10. Bảo mật
 
 - **Biên ngoài:** WAF → `api-gateway` xác thực JWT (JWKS của `identity`), rate limit; `admin-gateway` chỉ nhận traffic từ `cms` trong VPN; callback đi ingress riêng có mTLS và allowlist, thẳng vào `bank-gateway`.
+- **IP khách và `X-Forwarded-For` `[Giả định topology]`:** rate limit theo IP (F-ACC-01.FR-43) chỉ đúng khi cả ba điều sau đúng. (1) Trước `web` có đúng `TRUSTED_PROXY_HOPS` lớp proxy tin cậy (mặc định 1 load balancer; có thêm CDN/WAF nối IP thì tăng cho bằng số lớp), mỗi lớp **nối thêm** IP bên kết nối tới nó vào cuối XFF. (2) `web` không nhận kết nối trực tiếp từ Internet. (3) Chỉ `web` gọi được `api-gateway` (AuthorizationPolicy/network policy). `web` lấy phần tử thứ `TRUSTED_PROXY_HOPS` tính từ phải và **ghi đè** XFF gửi gateway bằng giá trị đó (không hợp lệ hoặc không đủ phần tử thì không gửi); gateway lấy phần tử ngoài cùng bên phải làm khoá rate limit. Đặt thiếu số lớp thì client giả được IP; đặt thừa thì mọi khách chung một khoá. Chi tiết: `source-code/frontend/apps/web/README.md`.
 - **Bên trong (zero trust):**
   - Service mesh mTLS cho mọi kết nối pod–pod.
   - **AuthorizationPolicy** của mesh liệt kê service nào được gọi service nào. Ví dụ `ledger` chỉ nhận từ `payment`, `wallet`, `recon`; `bank-gateway /transfers` chỉ nhận từ `payment`.
@@ -481,3 +482,5 @@ Câu hỏi mở được theo dõi ở [open-questions.md](../open-questions.md)
 | | 🔴 Ngân hàng đã trừ tiền mà `ledger` từ chối → ghi vào SUSPENSE thay vì retry vô hạn; đóng ví qua trạng thái `CLOSING` (6.4, 6.9) |
 | | 🟠 Event có `aggregateversion`; tier lưu theo `customerId`; AML giám sát giao dịch; consent; CCCD hết hạn; step-up `FACE`; void lệnh chưa từng tới ngân hàng; quy ước response sau khi tạo order; `kyc` nghe `WalletClosed` |
 | | 🟡 Kiểm `fee < amount`; trả `BANK_UNAVAILABLE` ở preview; rủi ro R6–R8 |
+| v0.4 (2026-12-01) | 🔴 6.3: `verifyChallenge` gửi `customerId` của lệnh (và `payload` thay cho `payloadHash`, khớp hợp đồng); `identity` kiểm chủ challenge trước mọi kiểm tra khác. Nguồn: review tài liệu F-ACC-01, SRS F-ACC-01.FR-42 v0.6, `identity/internal.yaml` 0.2.0 |
+| v0.5 (2026-12-01) | 🟠 §10: ghi giả định topology cho `X-Forwarded-For` (`TRUSTED_PROXY_HOPS` lớp proxy nối thêm IP; `web` không nhận kết nối trực tiếp; chỉ `web` gọi được `api-gateway`), khớp code BFF `web` (commit b10aba8) |

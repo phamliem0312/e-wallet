@@ -1,10 +1,18 @@
 openapi: 3.1.0
 info:
   title: EWallet identity — API khách hàng
-  version: 0.2.0
+  version: 0.2.2
   description: |
     Đăng ký, đăng nhập, phiên, mật khẩu, số điện thoại, thiết bị, đồng ý và challenge xác thực tăng cường.
-    Đi qua `api-gateway`, prefix `/api/v1`. Nguồn: SRS F-ACC-01 v0.2.
+    Đi qua `api-gateway`, prefix `/api/v1`. Nguồn: SRS F-ACC-01 v0.6.
+
+    **Challenge giả** (SĐT đã đăng ký ở `startRegistration`, SĐT không có tài khoản `ACTIVE` ở `startPasswordReset`):
+    hành xử y hệt challenge thật theo SRS BR-11 (cùng hạn, cùng lượt, chính sách mật khẩu so với SĐT đã cấp, bị thay khi
+    cấp challenge mới cùng mục đích và SĐT, sai mục đích thì `CHALLENGE_INVALID` không kèm `attemptsRemaining`), chỉ khác
+    là không có mã nào đúng.
+
+    0.2.2 (2026-12-01, không phá tương thích): `verifyLogin` ghi thêm `401 INVALID_CREDENTIALS`, `403 ACCOUNT_LOCKED`;
+    mô tả challenge giả (BR-11) và phạm vi thay challenge (FR-12) theo SRS v0.6.
 
     **Người gọi là BFF (`web`), không phải trình duyệt.** Token trong `AuthSession` do BFF giữ trong cookie httpOnly
     (F-ACC-01.FR-29); không được chuyển cho trình duyệt dưới dạng body, URL hay `localStorage`. CSRF (FR-30) do BFF
@@ -166,7 +174,10 @@ paths:
       description: |
         OTP đúng: cấp phiên và ghi thiết bị là thiết bị đã biết (FR-21); cảnh báo thiết bị mới được gửi (FR-22).
         Gửi lại OTP: gọi lại `login` sau `resendAfter` (FR-12).
-        Mã lỗi: VALIDATION_ERROR (400), CHALLENGE_INVALID (422, `params.attemptsRemaining`), RATE_LIMITED (429).
+        Tài khoản đổi trạng thái giữa `login` và bước này (FR-18): `LOCKED` → `403 ACCOUNT_LOCKED`; `CLOSED` →
+        `401 INVALID_CREDENTIALS`; không cấp token.
+        Mã lỗi: VALIDATION_ERROR (400), INVALID_CREDENTIALS (401), ACCOUNT_LOCKED (403),
+        CHALLENGE_INVALID (422, `params.attemptsRemaining`), RATE_LIMITED (429).
       security: []
       parameters:
         - $ref: '../common.yaml#/components/parameters/Traceparent'
@@ -185,6 +196,10 @@ paths:
                 $ref: '#/components/schemas/AuthSession'
         '400':
           $ref: '../common.yaml#/components/responses/Problem400'
+        '401':
+          $ref: '../common.yaml#/components/responses/Problem401'
+        '403':
+          $ref: '../common.yaml#/components/responses/Problem403'
         '422':
           $ref: '../common.yaml#/components/responses/Problem422'
         '429':
@@ -434,12 +449,15 @@ paths:
       description: |
         Server hash `payload`; challenge chỉ dùng được cho đúng nội dung đó (F-PAY-03.FR-17, F-ACC-01.FR-41).
         - `P2P` + `OTP`: OTP gửi tới **SĐT đăng ký của người gọi**, không bao giờ tới SĐT do client chỉ định.
-        - `CHANGE_PHONE` + `OTP`: OTP gửi tới `payload.newPhone` (FR-35).
+        - `CHANGE_PHONE` + `OTP`: OTP gửi tới `payload.newPhone` (FR-35), **chỉ sau khi** challenge `CHANGE_PHONE` + `FACE` cho
+          cùng `newPhone` đã đạt và còn hạn; chưa có thì `422 CHALLENGE_REQUIRED` và không gửi OTP.
         - `FACE`: chỉ cấp challenge; việc nộp ảnh và xác thực thuộc F-ACC-02 (OQ-028).
-        Cấp challenge mới cho cùng (mục đích, yếu tố, nội dung) thì challenge cũ bị vô hiệu (FR-12); gọi lại sau `resendAfter`
-        để gửi lại mã. Khác nội dung thì sống song song.
-        Mã lỗi: VALIDATION_ERROR (400), UNAUTHENTICATED, TOKEN_EXPIRED (401), KYC_REQUIRED (403, `CHANGE_PHONE` + `FACE`
-        khi chưa có dữ liệu khuôn mặt), RATE_LIMITED (429), OTP_SEND_FAILED (503).
+        Cấp challenge mới cho cùng mục đích và cùng đối tượng (người gọi, yếu tố, nội dung; SRS §1.3) thì challenge cũ bị
+        vô hiệu (FR-12); gọi lại sau `resendAfter` để gửi lại mã. Khác nội dung thì sống song song, `resendAfter` tính riêng
+        theo nội dung; trần gửi (FR-13) vẫn tính chung theo SĐT và mục đích. Phạm vi này là giả định, chờ OQ-053.
+        Mã lỗi: VALIDATION_ERROR (400), UNAUTHENTICATED, TOKEN_EXPIRED (401), KYC_REQUIRED (403, yếu tố `FACE` hoặc mục đích
+        `CHANGE_PHONE` khi khách chưa có dữ liệu khuôn mặt, FR-37), CHALLENGE_REQUIRED (422), RATE_LIMITED (429),
+        OTP_SEND_FAILED (503).
       parameters:
         - $ref: '../common.yaml#/components/parameters/Traceparent'
       requestBody:
@@ -461,6 +479,8 @@ paths:
           $ref: '../common.yaml#/components/responses/Problem401'
         '403':
           $ref: '../common.yaml#/components/responses/Problem403'
+        '422':
+          $ref: '../common.yaml#/components/responses/Problem422'
         '429':
           $ref: '../common.yaml#/components/responses/Problem429'
         '503':
