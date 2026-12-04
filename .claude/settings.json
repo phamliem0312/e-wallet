@@ -1,5 +1,79 @@
 {
   "enabledPlugins": {
     "claude-code-setup@claude-plugins-official": true
+  },
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": [
+      "Read(/**)",
+      "Edit(/**)",
+      "Glob",
+      "Grep",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git rev-list:*)",
+      "Bash(git merge-base:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git switch:*)",
+      "Bash(git branch:*)",
+      "Bash(git fetch:*)",
+      "Bash(git pull:*)",
+      "Bash(git rebase:*)",
+      "Bash(git merge:*)",
+      "Bash(git push:*)",
+      "Bash(git tag:*)",
+      "Bash(git ls-files:*)",
+      "Bash(bash source-code/scripts/gradle.sh:*)",
+      "Bash(node .claude/hooks/guard.mjs --self-test)",
+      "Bash(node source-code/scripts/e2e-m1.mjs)",
+      "Bash(npm --prefix source-code/frontend/apps/web ci)",
+      "Bash(npm --prefix source-code/frontend/apps/web run lint)",
+      "Bash(npm --prefix source-code/frontend/apps/web run build)",
+      "Bash(npm --prefix source-code/frontend/apps/web test)",
+      "Bash(docker info)",
+      "Bash(MSYS_NO_PATHCONV=1 docker run --rm -v ./source-code/contracts:/spec -w /spec redocly/cli:2.73.0 lint openapi/*)",
+      "Bash(ls:*)",
+      "Bash(mkdir:*)",
+      "Bash(wc:*)",
+      "Bash(sort:*)",
+      "Bash(diff:*)",
+      "Bash(date:*)"
+    ],
+    "deny": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push *--mirror*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean:*)",
+      "Bash(git remote:*)",
+      "Bash(git checkout:*)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)",
+      "Edit(/.claude/hooks/**)",
+      "Edit(**/.claude/settings.json)",
+      "Edit(**/.claude/settings.local.json)",
+      "Edit(**/.claude/hooks/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.git-credentials)",
+      "Edit(~/.ssh/**)",
+      "Edit(~/.git-credentials)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs\""
+          }
+        ]
+      }
+    ]
   }
 }

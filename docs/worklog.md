@@ -4,6 +4,16 @@ Ghi theo thứ tự thời gian, mục mới nhất ở trên cùng. Mỗi phầ
 
 ---
 
+## 2026-12-04 — Merge nhánh `chore/agent-pipeline` vào `main`
+
+**Làm:** merge `main` vào nhánh để giải xung đột (chỉ `docs/worklog.md`, giữ cả hai phía), rồi merge `--no-ff` vào `main`. Theo yêu cầu của chủ dự án sau khi nhánh qua review độc lập (3 lỗi P1 đã sửa ở commit `70765f4`, review lại APPROVE có điều kiện).
+
+**Điều kiện còn lại, chủ dự án làm:** bật branch protection cho `main` trên GitHub (cấm force push, cấm xoá). Allowlist và hook chỉ là lớp nhắc nhở (ADR-0002 đã ghi thật điều này). Allowlist mới chưa thử với phiên Claude chạy tự động (`run-pipeline.ps1`). `docs/backlog.md` chưa có; lần chạy `/deliver` đầu sẽ tạo.
+
+**Còn dở (P2 của review):** hook vẫn lách được bằng cách đặt lệnh trong chuỗi message; allowlist không khớp vài lệnh agent được dặn chạy (kiểm DDL, JSON Schema, oasdiff); `git-manager` và `implementer` lệch nhau khi rebase xung đột; ADR-0002 còn ghi chưa có CI (nay đã có GitHub Actions).
+
+---
+
 ## 2026-12-01 — Review độc lập M1 qua các cổng của `/deliver`, sửa P0/P1 (nhánh `fix/M1-review-findings`)
 
 **Làm:** chạy các cổng review của `/deliver` (ADR-0002) cho phần M1 đã code (`identity`, `api-gateway`, web, CI) và nhánh `chore/agent-pipeline`; sửa mọi P0/P1; review lại.
@@ -122,6 +132,30 @@ Chủ dự án chọn để phiên này làm tiếp (thay vì luồng `/deliver`
 - 13 TC chưa tự động: TC-ACC-011 (OQ-024), E2E 085..089 (chưa có web), NFR 090..094; TC-ACC-081 (audit) mới phủ 2 trong 9 thao tác.
 - Giới hạn tần suất dùng cửa sổ cố định; một khoá ký, chưa xoay vòng khoá (đều có ghi chú `ponytail:` trong code).
 - Commit `596a526` trên `main` đã kéo nhầm `.claude/settings.json` của phiên khác (file bật plugin, không có bí mật).
+
+---
+
+## 2026-11-10 — Bộ agent và luồng phát triển tự động (ADR-0002)
+
+**Quyết định của chủ dự án (qua hộp hỏi):** git trunk-based + nhánh tính năng, merge `--no-ff` sau khi qua cổng (thay cho push thẳng `main`); agent chỉ dừng khi bị chặn; quyền dùng allowlist + chặn lệnh nguy hiểm (không dùng bypassPermissions).
+
+**Làm:**
+- `.claude/skills/deliver/SKILL.md`: điều phối một hạng mục backlog qua 3 cổng (tài liệu, test, review), giới hạn số vòng sửa, xử lý bị chặn, trả `PIPELINE_STATUS`.
+- `.claude/agents/`: `spec-author`, `doc-reviewer`, `implementer`, `test-engineer`, `code-reviewer`, `git-manager`, mỗi agent nạp sẵn skill dự án tương ứng và trả báo cáo theo khuôn cố định.
+- Hàng rào: `.claude/settings.json` (allowlist, deny, `acceptEdits`), hook `.claude/hooks/guard.mjs`.
+- `source-code/scripts/gradle.sh` (build container JDK 21 từ Git Bash), `scripts/run-pipeline.ps1` (headless, mỗi vòng một phiên mới). ADR-0002; cập nhật CLAUDE.md, `source-code/README.md`, `.gitignore`.
+
+**Kiểm chứng:**
+- `node .claude/hooks/guard.mjs --self-test`: 24/24 ca (13 lệnh phải chặn, 9 lệnh phải cho qua, commit trên `main` bị chặn và trên nhánh thì không). Chạy hook với JSON stdin thật: commit ở thư mục gốc (`main`) exit 2, ở worktree nhánh exit 0, JSON hỏng thì cho qua.
+- `bash source-code/scripts/gradle.sh build` từ worktree: BUILD SUCCESSFUL, 24 task, gồm test Testcontainers của messaging.
+- `claude -p` (haiku) trong worktree thấy đủ 6 agent và skill `deliver`. Cũng từ lần chạy này: rule deny `Write(...)` không có tác dụng (đã bỏ, chỉ giữ `Edit(...)`), và workspace chưa được trust nên headless bỏ qua allowlist.
+- Frontmatter của 6 agent: đủ trường, `name` khớp tên file, skill tham chiếu đều có. `run-pipeline.ps1` parse được trên PowerShell 5.1 (lưu UTF-8 có BOM).
+
+**Chưa kiểm / còn dở:**
+- Chưa chạy `/deliver` từ đầu đến cuối. Lần chạy đầu sẽ tự tạo `docs/backlog.md`.
+- Cần chủ dự án chạy `claude` tương tác ở gốc repo một lần để trust workspace, nếu không chế độ headless không dùng được allowlist.
+- Hook soát nhánh theo cwd của tool: `git -C <khác> commit` hoặc `cd khác && git commit` không bị soát.
+- Chưa có CI/PR (máy chưa có `gh`); điều kiện chuyển sang PR ghi ở ADR-0002.
 
 ---
 
